@@ -127,6 +127,9 @@ func TestVectors(t *testing.T) {
 	for _, files := range []Sources{
 		{"Counter.sol": "contract Counter {}\n"},
 		{"Main.sol": "import \"./lib/Util.sol\";\ncontract Main {}\n", "lib/Util.sol": "library Util {}\n", "z/Last.sol": "// ünïcode content\n"},
+		// Names as Solidity takes them. U+FF21 sorts before U+1F600 by UTF-8
+		// bytes, but after it by UTF-16 code units (JavaScript's default).
+		{"@openzeppelin/contracts/A.sol": "a", "my file.sol": "b", "\uFF21.sol": "c", "\U0001F600.sol": "d"},
 	} {
 		sources = append(sources, sourceVector{Files: files, Hash: SourceHash(files).Hex()})
 	}

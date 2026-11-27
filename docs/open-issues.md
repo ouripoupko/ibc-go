@@ -9,10 +9,6 @@ remove it when it is done or dropped.
 
 ## Decisions to make
 
-- **`@` in source paths.** The source-path check (`identity/sources.go`) refuses `@`, so npm-style
-  imports (`@semaphore-protocol/...`) must be renamed under another folder. Allowing them only widens
-  what is accepted, but partners must agree on which sources are valid, so all nodes would need to
-  upgrade together. See [GDI-Private #1](https://github.com/young-world-federalists/GDI-Private/issues/1).
 - **The contract size limit.** 24,576 bytes, from go-ethereum's current fork rules. Their Amsterdam
   rules raise it to 64 KiB. It is a change to the execution rules, so it depends on the
   [execution rules version](#not-implemented-yet). Large contracts can be split into child contracts

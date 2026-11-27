@@ -2,7 +2,7 @@
 import {
   $, el, status, busy, errorText, connect, functionForm, isRead, encodeInvite, pretty, short,
   loadIdentity, sourceHashOf, sourcePaths, showSource, writeFunctions, permissionItems, registerPermission,
-  functionChecklist, contractName, signatureOf,
+  functionChecklist, contractName, signatureOf, fileNames,
 } from './app.mjs';
 import { signBatch } from './js/index.js';
 
@@ -49,7 +49,7 @@ function show(c) {
     ['EVM address', c.evm_address],
     ['Root contract', c.contract],
     ['Who may join', (c.membership ?? []).includes('approve_partner') ? 'whom the contract approves' : 'anyone a member invites'],
-    ['Source files', c.source ? sourcePaths(c.source).join(', ') : undefined],
+    ['Source files', c.source ? fileNames(sourcePaths(c.source)) : undefined],
     ['Deployment error', c.deploy_error],
     ['Source', c.source_check === 'verified' ? 'checked: it compiles to the deployed code' : undefined],
   ];

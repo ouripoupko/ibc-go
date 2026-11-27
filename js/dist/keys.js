@@ -103,16 +103,36 @@ export const keccak256 = (bytes) => keccak_256(bytes);
  * (UTF-8). The same as the node's (identity.SourceHash).
  */
 export function sourceHashOf(source) {
-    const paths = Object.keys(source).sort(); // ASCII paths: the node's byte order
-    if (paths.length === 0)
-        throw new Error('the source has no files');
     const utf8 = new TextEncoder();
+    const names = Object.keys(source);
+    if (names.length === 0)
+        throw new Error('the source has no files');
+    for (const name of names) {
+        // A lone surrogate would become U+FFFD in UTF-8: another name than the node's.
+        if (!name || !isWellFormed(name))
+            throw new Error(`source file name ${JSON.stringify(name)} is empty or not valid Unicode`);
+    }
+    // The node's order: by the names' UTF-8 bytes (JavaScript's sort compares UTF-16 code units).
+    const bytes = new Map(names.map((n) => [n, utf8.encode(n)]));
+    const paths = names.sort((a, b) => compareBytes(bytes.get(a), bytes.get(b)));
     const all = new Uint8Array(64 * paths.length);
     paths.forEach((path, i) => {
         all.set(keccak256(utf8.encode(path)), 64 * i);
         all.set(keccak256(utf8.encode(source[path])), 64 * i + 32);
     });
     return toHex(keccak256(all));
+}
+/** Whether a string has no lone surrogate (String.prototype.isWellFormed, where it exists). */
+function isWellFormed(s) {
+    return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+/** Orders byte strings as unsigned bytes, as Go's string comparison does. */
+function compareBytes(a, b) {
+    const n = Math.min(a.length, b.length);
+    for (let i = 0; i < n; i++)
+        if (a[i] !== b[i])
+            return a[i] - b[i];
+    return a.length - b.length;
 }
 /** A function signature's selector ("pay(address,uint256)" -> 4 bytes, hex): how calldata starts. */
 export const selectorOf = (signature) => toHex(keccak256(new TextEncoder().encode(signature)).slice(0, 4));

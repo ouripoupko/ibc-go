@@ -270,7 +270,8 @@ node records at deploy which of them the contract defines.
 **Your node compiles.** You always give the Solidity source, its files by path, in the web
 interface, through apps and from the shell. The files import each other by their paths, and are
 all the compiler gets: an import of anything else (a library such as OpenZeppelin included) fails,
-so put the library's files in the source. your node compiles it with the Solidity version this release of ibc pins (0.8.38),
+so put the library's files in the source, under the names your imports use
+(`@openzeppelin/contracts/token/ERC20/ERC20.sol`): any name Solidity takes is accepted. your node compiles it with the Solidity version this release of ibc pins (0.8.38),
 and the deploy transaction carries the source, the compiler's version and settings, and the
 bytecode. A deploy must carry its source: whoever joins the contract reads it, and their node
 compiles it again with the same version and compares. The node uses the `-solc` compiler if it is

@@ -271,8 +271,8 @@ export declare const keccak256: (bytes: Uint8Array) => Uint8Array;
 /**
  * A contract's Solidity source: its files, by path ("Main.sol",
  * "lib/Util.sol"). Files import each other by these paths; a contract
- * compiles from its files alone. Paths are relative, of letters, digits, '.',
- * '_', '-' and '/', and end in .sol.
+ * compiles from its files alone. A path is any non-empty string, as a
+ * Solidity source unit name is ("@openzeppelin/contracts/token/ERC20.sol").
  */
 export type Sources = Record<string, string>;
 /**

@@ -141,6 +141,15 @@
         "z/Last.sol": "// ünïcode content\n"
       },
       "hash": "0xa3718800404fcab19c0dce8881a03ca5f9320b6498e63e21915a51520396687b"
+    },
+    {
+      "files": {
+        "@openzeppelin/contracts/A.sol": "a",
+        "my file.sol": "b",
+        "Ａ.sol": "c",
+        "😀.sol": "d"
+      },
+      "hash": "0xa6d562deb5f855e23e238496926c95930d974813dd686e19a1eecd171199c4d9"
     }
   ],
   "trees": [

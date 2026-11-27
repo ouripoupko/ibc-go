@@ -234,10 +234,12 @@ the new contract's id.
 A contract's **source** is its Solidity files, by path: `{"Main.sol": "…", "lib/Util.sol": "…"}`.
 The files import each other by these paths (`import "./lib/Util.sol";` in `Main.sol`), and the
 contract compiles from them alone: the node fetches nothing, so a contract that uses a library
-(OpenZeppelin, …) includes its files. Paths are relative, of ASCII letters, digits, `.`, `_`, `-`
-and `/`, with no segment starting with `.`, and end in `.sol`; a source has at most 256 files.
+(OpenZeppelin, …) includes its files. A path is any string Solidity takes as a source unit name,
+such as `@openzeppelin/contracts/token/ERC20/ERC20.sol`: non-empty, valid UTF-8. The compiler
+resolves imports against them as solc does (`./` and `../` relative to the importing file), and the
+node never reads or writes them on disk. A source has at most 256 files.
 
-Its **source hash** is keccak256 over the files sorted by path, each as keccak256(path) ‖
+Its **source hash** is keccak256 over the files sorted by path (by the paths' UTF-8 bytes), each as keccak256(path) ‖
 keccak256(content) (UTF-8), the same for a single file: the same files in any order give the
 same hash, and a change to any path or content changes it. Joins, grants and consents name
 contracts by it (`identity.SourceHash`, `sourceHashOf` in the client, `ibc source-hash [-C DIR]

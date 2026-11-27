@@ -47,22 +47,16 @@ func TestSourceHash(t *testing.T) {
 }
 
 func TestSourcesValidate(t *testing.T) {
-	if err := (Sources{"A.sol": "x", "lib/b-c_d.v2.sol": "y"}).Validate(); err != nil {
+	// Any name Solidity takes as a source unit name.
+	if err := (Sources{"A.sol": "x", "lib/b-c_d.v2.sol": "y", "@openzeppelin/contracts/A.sol": "z", "my file.sol": "w",
+		"é.sol": "v", "./B.sol": "u", "/abs/C.sol": "t", `lib\D.sol`: "s", "E.txt": "r"}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	for name, s := range map[string]Sources{
-		"none":       {},
-		"absolute":   {"/A.sol": "x"},
-		"parent":     {"../A.sol": "x"},
-		"dot":        {"./A.sol": "x"},
-		"inner dot":  {"lib/../A.sol": "x"},
-		"empty part": {"lib//A.sol": "x"},
-		"not .sol":   {"A.txt": "x"},
-		"backslash":  {`lib\A.sol`: "x"},
-		"space":      {"my file.sol": "x"},
-		"unicode":    {"é.sol": "x"},
-		"remapping":  {"@oz/A.sol": "x"},
-		"empty file": {"A.sol": ""},
+		"none":         {},
+		"empty name":   {"": "x"},
+		"invalid utf8": {"\xff.sol": "x"},
+		"empty file":   {"A.sol": ""},
 	} {
 		if err := s.Validate(); err == nil {
 			t.Errorf("%s: valid", name)
@@ -76,7 +70,7 @@ func TestSourcesValidate(t *testing.T) {
 		t.Error("too many files: valid")
 	}
 	// A deploy body's source must be a valid map of files.
-	for _, src := range []string{`"contract A {}"`, `{}`, `{"/A.sol":"x"}`} {
+	for _, src := range []string{`"contract A {}"`, `{}`, `{"":"x"}`} {
 		tx := Transaction{Kind: KindDeploy, Body: `{"code":"6001","abi":[],"nodeKey":"0x0000000000000000000000000000000000000001","compiler":{"version":"x"},"source":` + src + `}`}
 		if _, err := tx.ParseBody(); err == nil {
 			t.Errorf("deploy with source %s parsed", src)

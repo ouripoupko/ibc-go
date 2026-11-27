@@ -102,6 +102,9 @@ pre.result {
 pre.result.ok { border-left: 3px solid var(--ok); }
 pre.result.bad { border-left: 3px solid var(--bad); color: var(--bad); }
 .file-path { margin: 12px 0 0; font-weight: 600; }
+/* A file name with invisible or unusual characters, shown as their codes. */
+.name-odd { outline: 1px dashed var(--bad); border-radius: 3px; padding: 0 2px; }
+.name-warn { display: block; }
 ul.files { list-style: none; padding: 0; margin: 6px 0 0; }
 ul.files li { padding: 2px 0; overflow-wrap: anywhere; }
 label.inline { display: inline-block; font-weight: 400; }

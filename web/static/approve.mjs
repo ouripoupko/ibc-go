@@ -38,7 +38,7 @@
 import {
   $, el, status, errorText, loadIdentity, connect, rootSigner, signIn, createIdentity, isKnown, reregister,
   pretty, short, sourceHashOf, sourcePaths, showSource, writeFunctions, permissionItems, registerPermission,
-  functionOf, functionChecklist, contractName,
+  functionOf, functionChecklist, contractName, visibleName, fileNames,
 } from './app.mjs';
 import { API_VERSION, describe, digestOf, nonce, now, signBatch, toHex } from './js/index.js';
 
@@ -181,10 +181,13 @@ function summary(lines) {
   $('#summary').classList.toggle('hidden', lines.length === 0);
 }
 
-/** The source's files, for the details. */
+/** The source's files, for the details: their names, shown safely. */
 function filesRow(source) {
   const paths = sourcePaths(source);
-  return ['Source files', paths.length ? `${paths.join(', ')} (${paths.length})` : undefined];
+  if (!paths.length) return ['Source files', undefined];
+  const odd = paths.some((p) => visibleName(p).odd);
+  return ['Source files', el('span', {}, fileNames(paths), ` (${paths.length})`,
+    odd ? el('span', { class: 'hint name-warn' }, ' Some names have invisible or unusual characters, shown as their codes (‹U+…›).') : '')];
 }
 
 /** A "Show the code" toggle for a source, in container; returns its nodes. */
@@ -579,7 +582,7 @@ async function showJoin(ibc, identity, host) {
   status($('#status'), 'Compiling the code on your node…');
   const compiled = await ibc.compile(request.source, request.contractName ?? '');
   status($('#status'), '');
-  details([['Contract', `${compiled.contract} (${short(request.contract)})`],
+  details([['Contract', `${visibleName(compiled.contract).text} (${short(request.contract)})`],
     ['Through', `${request.memberNode} (${short(request.memberAgent)})`], filesRow(request.source)]);
   showCode(request.source);
   const sourceHash = sourceHashOf(request.source);

@@ -437,6 +437,35 @@ export function short(id) {
 /** The source's paths, sorted as the node sorts them. */
 export const sourcePaths = (source) => Object.keys(source ?? {}).sort();
 
+// Characters a file name may hold (any string, as in Solidity) that would not
+// show, or would change how the rest shows: controls, format characters
+// (zero-width, direction overrides), separators, unusual spaces.
+const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu;
+
+/**
+ * A file name as it can be shown: hidden characters, and spaces at either
+ * end, written as codes ("‹U+202E›"). odd says whether any were.
+ */
+export function visibleName(name) {
+  let odd = false;
+  const code = (c) => { odd = true; return `‹U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}›`; };
+  const text = String(name).replace(HIDDEN, code).replace(/^ +| +$/g, (spaces) => [...spaces].map(code).join(''));
+  return { text, odd };
+}
+
+/** A file name, shown safely (visibleName); marked if it has hidden characters. */
+export function fileName(name) {
+  const { text, odd } = visibleName(name);
+  return el('span', odd
+    ? { class: 'mono name-odd', title: 'This name has invisible or unusual characters, shown as their codes' }
+    : { class: 'mono' }, text);
+}
+
+/** File names, comma separated, each shown safely. */
+export function fileNames(names) {
+  return el('span', {}, ...names.flatMap((n, i) => (i ? [', ', fileName(n)] : [fileName(n)])));
+}
+
 /**
  * Parses pasted source text: the source's files as JSON (what "Copy the
  * source" gives), or one Solidity file, which gets path. A Solidity file
@@ -471,7 +500,7 @@ export function sourceInput({ onChange = () => {}, pasteLabel = 'Or paste a file
   const list = el('ul', { class: 'files' });
   const changed = () => {
     list.replaceChildren(...[...picked.keys()].sort().map((path) => el('li', {},
-      el('span', { class: 'mono' }, path), ' ',
+      fileName(path), ' ',
       el('button', { type: 'button', class: 'link', onclick: () => { picked.delete(path); changed(); } }, 'remove'))));
     onChange();
   };
@@ -512,7 +541,7 @@ export function sourceInput({ onChange = () => {}, pasteLabel = 'Or paste a file
 /** Shows a source's files, each under its path, in container. */
 export function showSource(container, source) {
   container.replaceChildren(...sourcePaths(source).flatMap((path) => [
-    el('div', { class: 'file-path mono' }, path),
+    el('div', { class: 'file-path' }, fileName(path)),
     el('pre', { class: 'result' }, source[path]),
   ]));
 }

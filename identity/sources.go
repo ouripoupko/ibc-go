@@ -3,8 +3,8 @@ package identity
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
+	"unicode/utf8"
 
 	ethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -18,13 +18,12 @@ type Sources map[string]string
 // MaxSourceFiles is the most files a contract's source may have.
 const MaxSourceFiles = 256
 
-// sourcePath is a file's path: segments of letters, digits, '.', '_' and
-// '-', none starting with '.', separated by '/', ending in ".sol". ASCII, so
-// that every implementation sorts paths the same way.
-var sourcePath = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\.sol$`)
-
-// Validate checks that the source has files, each with a valid path and
-// some content.
+// Validate checks that the source has files, each with a name and some
+// content. A name (its path) is any string, as Solidity's source unit names
+// are ("@openzeppelin/contracts/token/ERC20.sol", "my file.sol"): non-empty,
+// and valid UTF-8, so that every implementation hashes and sorts it the
+// same way (by its bytes). The node never reads or writes these names on
+// disk: the compiler gets the files in memory.
 func (s Sources) Validate() error {
 	if len(s) == 0 {
 		return errors.New("the source has no files")
@@ -33,8 +32,11 @@ func (s Sources) Validate() error {
 		return fmt.Errorf("the source has %d files, at most %d are allowed", len(s), MaxSourceFiles)
 	}
 	for path, content := range s {
-		if !sourcePath.MatchString(path) {
-			return fmt.Errorf("source file path %q: use relative paths of letters, digits, '.', '_', '-' and '/', ending in .sol", path)
+		if path == "" {
+			return errors.New("a source file has no name")
+		}
+		if !utf8.ValidString(path) {
+			return fmt.Errorf("source file name %q is not valid UTF-8", path)
 		}
 		if content == "" {
 			return fmt.Errorf("source file %s is empty", path)
