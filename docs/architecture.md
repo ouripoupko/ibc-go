@@ -153,7 +153,8 @@ Variable-length parts of a key are length-prefixed, so no id can reach into anot
 whatever characters it contains.
 
 Each document is one JSON value under one key, so updating a document is atomic. Numbers are read
-back as `json.Number`, so large integers stay exact.
+back as `json.Number`, so large integers stay exact. Contract results go out with every integer as
+a decimal string, whatever its size, for JavaScript, whose numbers are exact only up to 2^53.
 
 The `Document` and `Collection` interfaces in [`common/document.go`](../common/document.go) keep
 the storage replaceable. Tests use in-memory implementations.

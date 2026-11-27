@@ -181,7 +181,7 @@ func TestRunReopensStateWithoutRedeploying(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := r.decode(t, "getValue", res.Value); v != json.Number("5") {
+	if v := r.decode(t, "getValue", res.Value); v != "5" {
 		t.Fatalf("getValue after restart = %v, want 5", v)
 	}
 }
@@ -215,7 +215,7 @@ func TestCallReturnsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := r.decode(t, "values", res.Value); v != json.Number(big) {
+	if v := r.decode(t, "values", res.Value); v != big {
 		t.Fatalf("values(bob) = %v, want %s", v, big)
 	}
 	// Data no function answers reverts, and changes nothing.
@@ -273,7 +273,7 @@ func TestCallAnotherContract(t *testing.T) {
 	if res, err = s.Call("bob", &tally, w.encode(t, "add", map[string]any{"n": 3}), t1); err != nil {
 		t.Fatal(err)
 	}
-	if v := w.decode(t, "add", res.Value); v != json.Number("3") {
+	if v := w.decode(t, "add", res.Value); v != "3" {
 		t.Fatalf("add(3) = %v", v)
 	}
 	res, _ = s.View("carol", &tally, w.encode(t, "last", nil), "")

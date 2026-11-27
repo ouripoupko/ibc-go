@@ -295,7 +295,7 @@ position: `"0"`, `"1"`, and so on. The node encodes them (in reads, silent calls
 
 | ABI type | Sent as | Returned as |
 |---|---|---|
-| `uint<N>`, `int<N>` | A JSON number, or a string: decimal (`"12"`) or hex (`"0x0c"`). A number must be a whole number of at most 2^53; send anything larger as a string | A JSON number, exact |
+| `uint<N>`, `int<N>` | A JSON number, or a string: decimal (`"12"`) or hex (`"0x0c"`). A number must be a whole number of at most 2^53; send anything larger as a string | A decimal string, whatever its size: `"12"` |
 | `bool` | `true` / `false` | `true` / `false` |
 | `string` | A JSON string | A JSON string |
 | `address` | A hex string, `"0x"` and 40 digits | A checksummed hex string |
@@ -306,8 +306,10 @@ position: `"0"`, `"1"`, and so on. The node encodes them (in reads, silent calls
 A function's result is `null` if it returns nothing, the value itself if it returns one value, and
 an array if it returns several.
 
-> **JavaScript.** `JSON.parse` keeps integers exact only up to 2^53. Results larger than that are
-> correct in the reply, but lose precision when parsed as JavaScript numbers.
+> **Why strings.** `JSON.parse` keeps numbers exact only up to 2^53, and a `uint256` goes far
+> beyond. So the node returns every integer as a decimal string, even a small one, as Ethereum's
+> JSON-RPC returns quantities as strings: the same field always has the same type. Convert it with
+> `Number(x)` when it is small, or `BigInt(x)`.
 
 ## The node
 
@@ -910,7 +912,7 @@ connection open:
 ```
 data: 
 
-data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":15,"state_root":"0x…","agent":"0x86D6…"}
+data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":"15","state_root":"0x…","agent":"0x86D6…"}
 
 data: 
 ```

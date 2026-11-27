@@ -221,7 +221,7 @@ func TestDeployWithConstructorArguments(t *testing.T) {
 	if got := a.view(t, "name", `{}`); got != "registry" {
 		t.Errorf("name = %v, want registry", got)
 	}
-	if got := a.view(t, "counter", `{}`); got != json.Number("7") {
+	if got := a.view(t, "counter", `{}`); got != "7" {
 		t.Errorf("counter = %v, want 7", got)
 	}
 	addr, _ := a.doc.Get(common.KeyEVMAddress)
@@ -255,7 +255,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := decoded(t, registryABIs(t), "setValue", res.Value); v != json.Number("8") {
+	if v := decoded(t, registryABIs(t), "setValue", res.Value); v != "8" {
 		t.Errorf("setValue returned %v, want 8", v)
 	}
 	if res.StateRoot == before {
@@ -269,7 +269,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 	}
 
 	bobAddr := common.AgentAddress(bob)
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, bobAddr.Hex())); got != json.Number("42") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, bobAddr.Hex())); got != "42" {
 		t.Errorf("getValue(bob) = %v, want 42", got)
 	}
 	info, ok := a.view(t, "info", `{}`).([]any)
@@ -280,7 +280,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 		t.Errorf("msg.sender = %v, want AgentAddress(bob) = %s", info[3], bobAddr.Hex())
 	}
 	wantTime, _ := common.ParseTimestamp(ts)
-	if info[2] != json.Number(fmt.Sprint(wantTime)) {
+	if info[2] != fmt.Sprint(wantTime) {
 		t.Errorf("block.timestamp = %v, want %d", info[2], wantTime)
 	}
 	if n := len(a.ledger.All()); n != 2 {
@@ -298,7 +298,7 @@ func TestViewCallChangesNothing(t *testing.T) {
 	doc := a.doc.Snapshot()
 	records := len(a.ledger.All())
 
-	if got := a.view(t, "counter", `{}`); got != json.Number("8") {
+	if got := a.view(t, "counter", `{}`); got != "8" {
 		t.Errorf("counter = %v, want 8", got)
 	}
 	// Even a state-changing function, run as a read, changes nothing.
@@ -312,10 +312,10 @@ func TestViewCallChangesNothing(t *testing.T) {
 	if !reflect.DeepEqual(a.doc.Snapshot(), doc) {
 		t.Errorf("document changed: %v -> %v", doc, a.doc.Snapshot())
 	}
-	if got := a.view(t, "counter", `{}`); got != json.Number("8") {
+	if got := a.view(t, "counter", `{}`); got != "8" {
 		t.Errorf("counter after views = %v, want 8", got)
 	}
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != json.Number("1") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != "1" {
 		t.Errorf("getValue(bob) = %v, want 1", got)
 	}
 	if n := len(a.ledger.All()); n != records {
@@ -346,7 +346,7 @@ func TestRevertRollsBackEverything(t *testing.T) {
 	if got := a.view(t, "info", `{}`); fmt.Sprint(got) != fmt.Sprint(info) {
 		t.Errorf("state changed after revert: %v -> %v", info, got)
 	}
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != json.Number("5") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != "5" {
 		t.Errorf("getValue(bob) = %v, want 5", got)
 	}
 	// The record was logged, so the block number still advances.
@@ -553,7 +553,7 @@ func TestReloadAfterRestart(t *testing.T) {
 		t.Fatalf("root after reload = %s, want %s", reloaded.State().Root(), root)
 	}
 	res, err := reloaded.Call(viewRecord(t, alice, "counter", `{}`), false)
-	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != json.Number("8") {
+	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != "8" {
 		t.Fatalf("counter after reload = %v, %v; want 8 (constructor must not rerun)", res.Value, err)
 	}
 }
@@ -573,7 +573,7 @@ func TestContractsDoNotShareState(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := c2.Call(viewRecord(t, bob, "counter", `{}`), false)
-	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != json.Number("7") {
+	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != "7" {
 		t.Fatalf("contract-2 counter = %v, %v; want 7", res.Value, err)
 	}
 	if c1.State().Root() == c2.State().Root() {
@@ -626,7 +626,7 @@ func TestPebbleEndToEndAcrossRestart(t *testing.T) {
 		t.Fatalf("after restart: root %s block %d, want %s block 3 (= ledger length)", c.State().Root(), c.State().BlockNumber(), root)
 	}
 	got, err := c.Call(viewRecord(t, bob, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())), false)
-	if err != nil || decoded(t, registryABIs(t), "getValue", got.Value) != json.Number("12345678901234567890") {
+	if err != nil || decoded(t, registryABIs(t), "getValue", got.Value) != "12345678901234567890" {
 		t.Fatalf("getValue after restart = %v, %v", got.Value, err)
 	}
 	if ok, err := doc.GetSubCollection(PartnersCollection).Has(alice); err != nil || !ok {

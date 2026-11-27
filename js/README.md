@@ -134,8 +134,8 @@ await ibc.register();
 
 const compiled = await ibc.compile(source);    // the node compiles; source: { 'Counter.sol': '…' }
 const counter = await ibc.deploy({ name: 'counter', ...compiled, constructor: { start: 10 }, source });
-await ibc.write(counter, 'increment', { amount: 5 });   // 15
-await ibc.read(counter, 'count');                       // 15
+await ibc.write(counter, 'increment', { amount: 5 });   // "15"
+await ibc.read(counter, 'count');                       // "15"
 ibc.close();
 ```
 

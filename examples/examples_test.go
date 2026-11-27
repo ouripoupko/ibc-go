@@ -320,21 +320,21 @@ func TestCounter(t *testing.T) {
 	counter, reply := c.deploy("Counter", map[string]any{"start": 10})
 	expect(t, "deploy", reply, `true`)
 
-	expect(t, "increment(5)", c.write(counter, "increment", map[string]any{"amount": 5}), `15`)
+	expect(t, "increment(5)", c.write(counter, "increment", map[string]any{"amount": 5}), `"15"`)
 	expect(t, "increment(0)", c.write(counter, "increment", map[string]any{"amount": 0}),
 		`"execution reverted: amount must be positive"`)
-	expect(t, "count", c.read(counter, "count", nil), `15`)
-	expect(t, "myContribution", c.read(counter, "myContribution", nil), `5`)
+	expect(t, "count", c.read(counter, "count", nil), `"15"`)
+	expect(t, "myContribution", c.read(counter, "myContribution", nil), `"5"`)
 	expect(t, "owner", c.read(counter, "owner", nil), fmt.Sprintf("%q", c.agent))
 	// The getter of a public mapping has an unnamed parameter: key "0".
-	expect(t, "contributions", c.read(counter, "contributions", map[string]any{"0": c.agent}), `5`)
+	expect(t, "contributions", c.read(counter, "contributions", map[string]any{"0": c.agent}), `"5"`)
 	// A read-only call of a write method changes nothing.
 	// A read runs only view and pure functions.
 	expect(t, "read increment", c.read(counter, "increment", map[string]any{"amount": 100}),
 		`{"message":"increment changes state: send it as a transaction (contract_write)"}`)
-	expect(t, "count after read", c.read(counter, "count", nil), `15`)
+	expect(t, "count after read", c.read(counter, "count", nil), `"15"`)
 	expect(t, "reset", c.write(counter, "reset", nil), `null`)
-	expect(t, "count after reset", c.read(counter, "count", nil), `0`)
+	expect(t, "count after reset", c.read(counter, "count", nil), `"0"`)
 	expect(t, "missing argument", c.write(counter, "increment", nil), `{"message":"increment: missing argument \"amount\""}`)
 	// An event says when a call failed: a function may return a string too.
 	stx := c.sign(identity.KindCall, counter, map[string]any{"data": "0x12345678"})
@@ -357,12 +357,12 @@ func TestPoll(t *testing.T) {
 
 	poll, reply := c.deploy("Poll", map[string]any{"text": "Lunch?", "choices": []string{"pizza", "salad", "soup"}})
 	expect(t, "deploy", reply, `true`)
-	expect(t, "vote(1)", c.write(poll, "vote", map[string]any{"option": 1}), `1`)
+	expect(t, "vote(1)", c.write(poll, "vote", map[string]any{"option": 1}), `"1"`)
 	expect(t, "vote again", c.write(poll, "vote", map[string]any{"option": 2}), `"execution reverted: AlreadyVoted(1)"`)
 	expect(t, "vote(7)", c.write(poll, "vote", map[string]any{"option": 7}), `"execution reverted: NoSuchOption(7, 3)"`)
-	expect(t, "results", c.read(poll, "results", nil), `["Lunch?",["pizza","salad","soup"],[0,1,0]]`)
-	expect(t, "myVote", c.read(poll, "myVote", nil), `[true,1]`)
-	expect(t, "voters", c.read(poll, "voters", nil), `1`)
+	expect(t, "results", c.read(poll, "results", nil), `["Lunch?",["pizza","salad","soup"],["0","1","0"]]`)
+	expect(t, "myVote", c.read(poll, "myVote", nil), `[true,"1"]`)
+	expect(t, "voters", c.read(poll, "voters", nil), `"1"`)
 }
 
 func TestBoard(t *testing.T) {
@@ -372,8 +372,8 @@ func TestBoard(t *testing.T) {
 	expect(t, "deploy", reply, `true`)
 	alice := c.agent
 
-	expect(t, "post", c.write(board, "post", map[string]any{"text": "hello ibc"}), `0`)
-	expect(t, "post", c.write(board, "post", map[string]any{"text": "second post"}), `1`)
+	expect(t, "post", c.write(board, "post", map[string]any{"text": "hello ibc"}), `"0"`)
+	expect(t, "post", c.write(board, "post", map[string]any{"text": "second post"}), `"1"`)
 	expect(t, "empty post", c.write(board, "post", map[string]any{"text": ""}), `"execution reverted: empty post"`)
 
 	post, ok := c.read(board, "getPost", map[string]any{"id": 0}).(map[string]any)
@@ -384,8 +384,8 @@ func TestBoard(t *testing.T) {
 	if !ok || len(latest) != 2 || latest[0].(map[string]any)["text"] != "second post" {
 		t.Errorf("latest(5) = %v", latest)
 	}
-	expect(t, "myPosts", c.read(board, "myPosts", nil), `[0,1]`)
-	expect(t, "count", c.read(board, "count", nil), `2`)
+	expect(t, "myPosts", c.read(board, "myPosts", nil), `["0","1"]`)
+	expect(t, "count", c.read(board, "count", nil), `"2"`)
 	expect(t, "whoAmI", c.read(board, "whoAmI", nil), fmt.Sprintf("%q", alice))
 	expect(t, "getPost(9)", c.read(board, "getPost", map[string]any{"id": 9}), `{"error":"execution reverted: no such post"}`)
 }
@@ -406,8 +406,8 @@ func TestChat(t *testing.T) {
 	}
 	expect(t, "connect the app", c.connectApp(app, chatCode, true, "post(string)", "like(uint256)"), `true`)
 
-	expect(t, "silent post", c.appWrite(app, chat, "post", map[string]any{"text": "hi"}), `0`)
-	expect(t, "silent like", c.appWrite(app, chat, "like", map[string]any{"id": 0}), `1`)
+	expect(t, "silent post", c.appWrite(app, chat, "post", map[string]any{"text": "hi"}), `"0"`)
+	expect(t, "silent like", c.appWrite(app, chat, "like", map[string]any{"id": 0}), `"1"`)
 	expect(t, "silent read", c.appRead(app, chat, "topic", nil), `"lunch"`)
 	expect(t, "silent setTopic", c.appWrite(app, chat, "setTopic", map[string]any{"newTopic": "dinner"}),
 		`{"message":"calling setTopic(string) needs your approval on your node's page"}`)
@@ -425,7 +425,7 @@ func TestChat(t *testing.T) {
 	expect(t, "reads off", c.connectApp(app, chatCode, false, "post(string)"), `true`)
 	expect(t, "read with reads off", c.appRead(app, chat, "topic", nil),
 		`{"message":"reading this contract needs your approval on your node's page"}`)
-	expect(t, "post still silent", c.appWrite(app, chat, "post", map[string]any{"text": "again"}), `1`)
+	expect(t, "post still silent", c.appWrite(app, chat, "post", map[string]any{"text": "again"}), `"1"`)
 
 	// A grant for a function the consent does not name: refused; and a
 	// missing grant: refused.
@@ -488,7 +488,7 @@ func TestChatGuest(t *testing.T) {
 	alice.register()
 	bob.register()
 	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
-	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `0`)
+	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `"0"`)
 
 	expect(t, "bob joins as a guest", bob.joinAsGuest(alice, chat, "Chat"), `true`)
 	if s := bob.getContract(chat); s["role"] != "guest" || s["name"] != "Chat" || len(s["hosts"].([]any)) != 1 {
@@ -499,8 +499,8 @@ func TestChatGuest(t *testing.T) {
 	}
 
 	// Bob posts and reads through alice's node, as himself.
-	expect(t, "bob posts", bob.write(chat, "post", map[string]any{"text": "hello from a guest"}), `1`)
-	expect(t, "bob reads", bob.read(chat, "count", nil), `2`)
+	expect(t, "bob posts", bob.write(chat, "post", map[string]any{"text": "hello from a guest"}), `"1"`)
+	expect(t, "bob reads", bob.read(chat, "count", nil), `"2"`)
 	latest := alice.read(chat, "latest", map[string]any{"limit": 1}).([]any)[0].(map[string]any)
 	if latest["author"] != bob.agent || latest["text"] != "hello from a guest" {
 		t.Errorf("latest = %v", latest)
@@ -511,14 +511,14 @@ func TestChatGuest(t *testing.T) {
 	data, _ := alice.encode(chat, "post", map[string]any{"text": "welcome"})
 	stx := alice.sign(identity.KindCall, chat, map[string]any{"data": data})
 	id := alice.request("POST", "contract_write", chat, "post", stx)
-	expect(t, "bob hears alice's post", bob.await(id)["reply"], `2`)
+	expect(t, "bob hears alice's post", bob.await(id)["reply"], `"2"`)
 
 	// Bob's app posts silently: bob's node signs, under bob's grant.
 	chatCode := identity.SourceHash(source(t, "Chat"))
 	app, _ := identity.NewP256Key()
 	expect(t, "connect bob's app", bob.connectApp(app, chatCode, true, "post(string)"), `true`)
-	expect(t, "silent post by a guest", bob.appWrite(app, chat, "post", map[string]any{"text": "from the app"}), `3`)
-	expect(t, "the app reads", bob.appRead(app, chat, "count", nil), `4`)
+	expect(t, "silent post by a guest", bob.appWrite(app, chat, "post", map[string]any{"text": "from the app"}), `"3"`)
+	expect(t, "the app reads", bob.appRead(app, chat, "count", nil), `"4"`)
 
 	// A contract without approve_guest takes no guests.
 	counter, _ := alice.deploy("Counter", map[string]any{"start": 1})
@@ -529,7 +529,7 @@ func TestChatGuest(t *testing.T) {
 	leave := bob.sign(identity.KindLeave, chat, map[string]any{})
 	expect(t, "bob leaves", bob.await(bob.request("PUT", "leave_contract", chat, "", leave))["reply"], `true`)
 	expect(t, "bob's read after leaving", bob.read(chat, "count", nil), `{"message":"no such contract"}`)
-	expect(t, "alice's count", alice.read(chat, "count", nil), `4`)
+	expect(t, "alice's count", alice.read(chat, "count", nil), `"4"`)
 }
 
 // publicRead is anyone's read of a public contract: no key, no signature.
@@ -569,13 +569,13 @@ func TestChatPublic(t *testing.T) {
 	alice.register()
 	bob.register()
 	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
-	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `0`)
+	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `"0"`)
 
 	expect(t, "private by default", publicRead(t, alice.url, alice.agent, chat, "topic", nil),
 		fmt.Sprintf(`{"message":"agent %s has no public contract %s"}`, alice.agent, chat))
 	expect(t, "alice makes it public", alice.setPublic(chat, true), `true`)
 	expect(t, "anyone reads the topic", publicRead(t, alice.url, alice.agent, chat, "topic", nil), `"lunch"`)
-	expect(t, "anyone counts", publicRead(t, alice.url, alice.agent, chat, "count", nil), `1`)
+	expect(t, "anyone counts", publicRead(t, alice.url, alice.agent, chat, "count", nil), `"1"`)
 	expect(t, "but not the messages", publicRead(t, alice.url, alice.agent, chat, "latest", map[string]any{"limit": 1}),
 		`{"error":"execution reverted: sign in to read the messages"}`)
 	expect(t, "nor posts", publicRead(t, alice.url, alice.agent, chat, "post", map[string]any{"text": "spam"}),

@@ -95,10 +95,10 @@ func TestPublicRead(t *testing.T) {
 	if c := alice.get(t, n, "get_contract", cid).(map[string]any); c["public"] != true {
 		t.Fatalf("summary public = %v", c["public"])
 	}
-	if got := publicRead(t, n, alice.id, cid, "getValue", map[string]any{"who": alice.id}); got != json.Number("7") {
+	if got := publicRead(t, n, alice.id, cid, "getValue", map[string]any{"who": alice.id}); got != "7" {
 		t.Fatalf("public getValue = %v", got)
 	}
-	if got := publicRead(t, n, alice.id, cid, "counter", nil); got != json.Number("1") {
+	if got := publicRead(t, n, alice.id, cid, "counter", nil); got != "1" {
 		t.Fatalf("public counter = %v", got)
 	}
 	// Only reads: a function that changes state is refused.

@@ -4,7 +4,6 @@ The one list of what is missing, undecided or promised. Add an item here when it
 remove it when it is done or dropped.
 
 - [Decisions to make](#decisions-to-make)
-- [Promised](#promised)
 - [Designed, not built](#designed-not-built)
 - [Not implemented yet](#not-implemented-yet)
 
@@ -18,14 +17,6 @@ remove it when it is done or dropped.
   rules raise it to 64 KiB. It is a change to the execution rules, so it depends on the
   [execution rules version](#not-implemented-yet). Large contracts can be split into child contracts
   today. See [GDI-Private #1](https://github.com/young-world-federalists/GDI-Private/issues/1).
-
-## Promised
-
-- **Large integers in the JS client.** The node sends integers exactly, as JSON numbers, but
-  `JSON.parse` (and `res.json()` in `js/src/ibc.ts`) rounds anything above 2⁵³. Parse responses
-  with access to the number's source text and return a `BigInt` where a JavaScript number would
-  lose precision. No change on the node or the wire. Check browser support first. Promised in
-  [GDI-Private #1](https://github.com/young-world-federalists/GDI-Private/issues/1).
 
 ## Designed, not built
 

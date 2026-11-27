@@ -229,7 +229,7 @@ try {
   await pa.click('#public-toggle');
   await waitText(pa, '#public-state', /Anyone may read/);
   check('made public, one approval', /^Sign request: make public/.test(since(n).join()), since(n).join(' | '));
-  check('anyone reads count -> 15', await anyone(alice.agent, counter, 'count') === 15);
+  check('anyone reads count -> 15', await anyone(alice.agent, counter, 'count') === '15');
   await pa.click('#public-toggle');
   await waitText(pa, '#public-state', /Only you/);
   check('private again', /no public contract/.test((await anyone(alice.agent, counter, 'count')).message ?? ''));
@@ -281,7 +281,7 @@ try {
     `${line} · ${a.seen.title}`);
   n = boxes.length;
   line = await appClick(pApp, 'post');
-  check('the app posts silently: no popup, no passkey', line === 'post 0' && since(n).length === 0, `${line} ${since(n)}`);
+  check('the app posts silently: no popup, no passkey', line === 'post "0"' && since(n).length === 0, `${line} ${since(n)}`);
   line = await appClick(pApp, 'topic');
   check('the app reads silently', line === 'topic "lunch"', line);
   a = { ...approveAs };
@@ -314,10 +314,10 @@ try {
   a = { ...approveAs };
   line = await appClick(pApp2, 'post', { approve: a });
   check('another computer: its first post connects it, no permissions to choose',
-    line === 'post 0' && a.signedIn && !a.seen.permissions && /new browser/.test(a.seen.what), `${line} · ${a.seen.what}`);
+    line === 'post "0"' && a.signedIn && !a.seen.permissions && /new browser/.test(a.seen.what), `${line} · ${a.seen.what}`);
   n = boxes.length;
   line = await appClick(pApp2, 'post');
-  check('then it posts silently', line === 'post 1' && since(n).length === 0, `${line} ${since(n)}`);
+  check('then it posts silently', line === 'post "1"' && since(n).length === 0, `${line} ${since(n)}`);
 
   // Bob joins that chat as a guest, from node B: his node keeps no copy, and sends his
   // transactions and reads to Alice's node.
@@ -372,7 +372,7 @@ try {
   await pa.click(perm('post(string)'));
   await savePerm();
   line = await appClick(pApp, 'post');
-  check('ticked again: the app posts silently', /^post \d+$/.test(line), line);
+  check('ticked again: the app posts silently', /^post "\d+"$/.test(line), line);
 
   // Alice disconnects the app on her node: its silent post now needs her again.
   await pa.bringToFront();
@@ -416,7 +416,7 @@ try {
     && a.seen.permissions && /asks you to join/.test(a.seen.title), `${line} · ${a.seen.title}`);
   n = boxes.length;
   line = await appClick(pApp3, 'post');
-  check('carol\'s app posts silently in the joined chat', /^post \d+$/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
+  check('carol\'s app posts silently in the joined chat', /^post "\d+"$/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
 
   // Dana, new to ibc, trusts the app once: on her node's page she creates her identity (two
   // passkey requests) and approves the app (one more). Then it deploys a chat and posts without
@@ -434,7 +434,7 @@ try {
   line = await appClick(pApp4, 'deploy');
   check('the trusted app deploys silently', /^deploy "0x/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
   line = await appClick(pApp4, 'post');
-  check('and posts silently', line === 'post 0' && since(n).length === 0, `${line} ${since(n)}`);
+  check('and posts silently', line === 'post "0"' && since(n).length === 0, `${line} ${since(n)}`);
   a = { from: pApp4 };
   line = await appClick(pApp4, 'setTopic', { approve: a });
   check('setTopic, excluded by the app, asks the user', line === 'setTopic null' && /setTopic/.test(a.seen.title), `${line} · ${a.seen.title}`);

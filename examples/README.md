@@ -45,8 +45,8 @@ export IBC_KEY=~/.ibc/alice.key IBC_BIN=./ibc
 examples/scripts/ibc.sh newkey
 examples/scripts/ibc.sh register
 C=$(examples/scripts/ibc.sh deploy Counter '{"start": 10}')
-examples/scripts/ibc.sh write "$C" increment '{"amount": 5}'   # 15
-examples/scripts/ibc.sh read "$C" count                        # 15
+examples/scripts/ibc.sh write "$C" increment '{"amount": 5}'   # "15"
+examples/scripts/ibc.sh read "$C" count                        # "15"
 ```
 
 From JavaScript, [`js/demo.mjs`](js/demo.mjs) deploys and calls all three contracts, with a

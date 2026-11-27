@@ -99,13 +99,13 @@ func TestJoinChecks(t *testing.T) {
 	}
 	// Bob's node applies the history after the join.
 	deadline := time.Now().Add(10 * time.Second)
-	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != json.Number("5") {
+	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != "5" {
 		if time.Now().After(deadline) {
 			t.Fatal("bob's node did not apply the history")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := publicRead(t, b, bob.id, cid, "counter", nil); got != json.Number("1") {
+	if got := publicRead(t, b, bob.id, cid, "counter", nil); got != "1" {
 		t.Fatalf("bob's public copy: %v", got)
 	}
 

@@ -508,10 +508,10 @@ func TestClientAPI(t *testing.T) {
 	}
 
 	cid := alice.deploy(t, a, events, "Registry", "", map[string]any{"initialName": "registry", "start": 7})
-	if ev := alice.write(t, a, events, cid, "setValue", map[string]any{"value": 42}); ev["reply"] != json.Number("8") || ev["state_root"] == "" {
+	if ev := alice.write(t, a, events, cid, "setValue", map[string]any{"value": 42}); ev["reply"] != "8" || ev["state_root"] == "" {
 		t.Fatalf("write event = %v", ev)
 	}
-	if got := alice.read(t, a, cid, "getValue", map[string]any{"who": alice.id}); got != json.Number("42") {
+	if got := alice.read(t, a, cid, "getValue", map[string]any{"who": alice.id}); got != "42" {
 		t.Fatalf("contract_read getValue = %v", got)
 	}
 	// msg.sender is the agent's own address.
@@ -598,7 +598,7 @@ func TestPartnersShareAContract(t *testing.T) {
 		t.Fatalf("bob's join event = %v", ev)
 	}
 	// A newcomer's first write is ordered without anyone else writing.
-	if ev := bob.write(t, nodes[1], events[1], cid, "setValue", map[string]any{"value": 2}); ev["reply"] != json.Number("2") {
+	if ev := bob.write(t, nodes[1], events[1], cid, "setValue", map[string]any{"value": 2}); ev["reply"] != "2" {
 		t.Fatalf("bob's first write = %v", ev)
 	}
 	if id, ok := carol.join(t, nodes[2], nodes[1], bob, cid, "Registry").(string); !ok || len(id) != 66 {
@@ -626,7 +626,7 @@ func TestPartnersShareAContract(t *testing.T) {
 		for i, n := range nodes {
 			c := users[i].get(t, n, "get_contract", cid).(map[string]any)
 			roots = append(roots, c["state_root"])
-			if users[i].read(t, n, cid, "counter", nil) != json.Number("5") {
+			if users[i].read(t, n, cid, "counter", nil) != "5" {
 				agree = false
 			}
 		}
@@ -640,7 +640,7 @@ func TestPartnersShareAContract(t *testing.T) {
 	}
 	for i, n := range nodes {
 		for j, u := range users {
-			if got := users[i].read(t, n, cid, "getValue", map[string]any{"who": u.id}); got != json.Number(fmt.Sprint(10+j)) {
+			if got := users[i].read(t, n, cid, "getValue", map[string]any{"who": u.id}); got != fmt.Sprint(10+j) {
 				t.Errorf("node %d: value of user %d = %v", i, j, got)
 			}
 		}
@@ -668,7 +668,7 @@ func TestSignatures(t *testing.T) {
 	// An agent reads only its own copy: bob cannot read alice's.
 	refused("bob reads alice's copy", bob.readAs(t, a, alice.id, cid, "counter", nil), "query for agent")
 	sq := alice.query(t, "contract_read", alice.id, cid, readBody)
-	if got := call(t, a.URL, "POST", alice.id, "contract_read", cid, "", sq); got != json.Number("0") {
+	if got := call(t, a.URL, "POST", alice.id, "contract_read", cid, "", sq); got != "0" {
 		t.Fatalf("signed read = %v", got)
 	}
 	refused("replayed read", call(t, a.URL, "POST", alice.id, "contract_read", cid, "", sq), "already used")
@@ -752,18 +752,18 @@ func TestApps(t *testing.T) {
 	if !ok {
 		t.Fatalf("silent write replied %v", id)
 	}
-	if ev := ea.waitFor(t, id); ev["reply"] != json.Number("1") {
+	if ev := ea.waitFor(t, id); ev["reply"] != "1" {
 		t.Fatalf("silent write = %v", ev)
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != json.Number("7") {
+	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != "7" {
 		if time.Now().After(deadline) {
 			t.Fatal("bob's node did not apply the node-signed call")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if got := call(t, a.URL, "POST", alice.id, "contract_read", cid, "", appQuery("contract_read",
-		map[string]any{"method": "getValue", "values": map[string]any{"who": alice.id}})); got != json.Number("7") {
+		map[string]any{"method": "getValue", "values": map[string]any{"who": alice.id}})); got != "7" {
 		t.Fatalf("app's silent read = %v", got)
 	}
 	refused("a function alice did not allow", call(t, a.URL, "POST", alice.id, "contract_write", cid, "setThenFail",
@@ -799,7 +799,7 @@ func TestApps(t *testing.T) {
 	if !ok {
 		t.Fatalf("silent write from the second browser = %v", id)
 	}
-	if ev := ea.waitFor(t, id); ev["reply"] != json.Number("2") {
+	if ev := ea.waitFor(t, id); ev["reply"] != "2" {
 		t.Fatalf("silent write from the second browser = %v", ev)
 	}
 	otherSite, _ := identity.SignDevice(identity.Device{Agent: alice.addr, App: "https://unknown.example",
@@ -884,7 +884,7 @@ func TestImmediateProtocol(t *testing.T) {
 	events := openStream(t, a.URL, alice, "")
 	alice.register(t, a, events)
 	cid := alice.deploy(t, a, events, "Registry", "immediate", map[string]any{"initialName": "solo", "start": 0})
-	if ev := alice.write(t, a, events, cid, "setValue", map[string]any{"value": 5}); ev["reply"] != json.Number("1") {
+	if ev := alice.write(t, a, events, cid, "setValue", map[string]any{"value": 5}); ev["reply"] != "1" {
 		t.Fatalf("write = %v", ev)
 	}
 }
@@ -941,12 +941,12 @@ func TestDataSurvivesRestart(t *testing.T) {
 	if b.NodeKey() != nodeKey {
 		t.Fatalf("node key changed across a restart: %s, %s", nodeKey, b.NodeKey())
 	}
-	if got := alice.read(t, b, cid, "counter", nil); got != json.Number("1") {
+	if got := alice.read(t, b, cid, "counter", nil); got != "1" {
 		t.Fatalf("counter after restart = %v", got)
 	}
 	// Consensus resumes: a new write is ordered and applied.
 	events = openStream(t, b.URL, alice, "")
-	if ev := alice.write(t, b, events, cid, "setValue", map[string]any{"value": 6}); ev["reply"] != json.Number("2") {
+	if ev := alice.write(t, b, events, cid, "setValue", map[string]any{"value": 6}); ev["reply"] != "2" {
 		t.Fatalf("write after restart = %v", ev)
 	}
 }
@@ -1166,7 +1166,7 @@ func TestSilentDeploy(t *testing.T) {
 	if ev := ea.waitFor(t, cid); ev["reply"] != true {
 		t.Fatalf("silent deploy = %v", ev)
 	}
-	if info := alice.read(t, a, cid, "info", nil).([]any); info[0] != "silent" || info[1] != json.Number("3") {
+	if info := alice.read(t, a, cid, "info", nil).([]any); info[0] != "silent" || info[1] != "3" {
 		t.Fatalf("info = %v: the constructor's arguments", info)
 	}
 	deadline := time.Now().Add(5 * time.Second)

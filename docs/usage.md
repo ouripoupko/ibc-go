@@ -320,14 +320,14 @@ ibc register
 C=$(ibc deploy Counter '{"start": 10}')       # the node compiles contracts/Counter.sol; prints the contract id
 
 ibc write "$C" increment '{"amount": 5}'
-# 15
+# "15"
 ibc write "$C" increment '{"amount": 0}'
 # ibc.sh: execution reverted: amount must be positive    (and exit status 1)
 
 ibc read "$C" count
-# 15
+# "15"
 ibc read "$C" myContribution
-# 5
+# "5"
 ```
 
 Other commands:
@@ -404,8 +404,8 @@ await ibc.register();
 const source = { 'Counter.sol': counterSol };           // the source: its files, by path
 const compiled = await ibc.compile(source);            // the node compiles
 const counter = await ibc.deploy({ name: 'my-counter', ...compiled, constructor: { start: 10 }, source });
-await ibc.write(counter, 'increment', { amount: 5 });  // 15
-await ibc.read(counter, 'count');                      // 15
+await ibc.write(counter, 'increment', { amount: 5 });  // "15"
+await ibc.read(counter, 'count');                      // "15"
 ibc.close();
 ```
 
@@ -416,10 +416,10 @@ Node.js, with a WebCrypto key standing in for the passkey. Nothing to install:
 node examples/js/demo.mjs http://localhost:2611
 ```
 
-> **Large numbers in JavaScript.** Results are exact JSON numbers. `JSON.parse` keeps integers
-> exactly only up to 2^53. For values that can grow beyond that, return them as `string` from the
-> contract, or parse the reply with a big-number-aware parser. When you *send* a large integer,
-> pass it as a string: `{"amount": "1000000000000000000000"}`.
+> **Integers are strings.** Results return every integer as a decimal string (`"15"`), whatever its
+> size, because `JSON.parse` keeps numbers exact only up to 2^53. Convert with `Number(x)` or
+> `BigInt(x)`: `"15" + 1` is `"151"`. When you *send* a large integer, pass it as a string too:
+> `{"amount": "1000000000000000000000"}`.
 
 ## The example contracts
 
@@ -435,16 +435,16 @@ node examples/js/demo.mjs http://localhost:2611
 P=$(ibc deploy Poll '{"text": "Lunch?", "choices": ["pizza", "salad", "soup"]}')
 
 ibc write "$P" vote '{"option": 1}'
-# 1
+# "1"
 ibc write "$P" vote '{"option": 2}'
 # ibc.sh: execution reverted: AlreadyVoted(1)
 ibc write "$P" vote '{"option": 7}'
 # ibc.sh: execution reverted: NoSuchOption(7, 3)
 
 ibc read "$P" results
-# ["Lunch?",["pizza","salad","soup"],[0,1,0]]
+# ["Lunch?",["pizza","salad","soup"],["0","1","0"]]
 ibc read "$P" myVote
-# [true,1]
+# [true,"1"]
 ```
 
 A function with several return values answers with a JSON array. Custom errors are reported with
@@ -463,7 +463,7 @@ ibc deploy Poll '{"text": "Lunch?", "choices": ["pizza"]}'
 B=$(ibc deploy Board)
 
 ibc write "$B" post '{"text": "hello ibc"}'
-# 0
+# "0"
 ibc read "$B" getPost '{"id": 0}'
 # {"author":"0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851","text":"hello ibc","time":1793900673}
 ibc read "$B" whoAmI
@@ -491,7 +491,7 @@ name, or by its signature (`pay(address,uint256)`) if the source has several fun
 
 | Solidity type | Send | Receive |
 |---|---|---|
-| `uint256`, `int64`, … | `5`, or a string: `"5"`, `"0x05"` | `5` |
+| `uint256`, `int64`, … | `5`, or a string: `"5"`, `"0x05"` | `"5"` |
 | `bool` | `true` | `true` |
 | `string` | `"hello"` | `"hello"` |
 | `address` | `"0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851"` | the same, checksummed |
@@ -517,11 +517,11 @@ export IBC_URL=http://node2:2611 IBC_KEY=~/.ibc/bob.key
 ibc join "$C" http://node1:2611 0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851 examples/contracts/Counter.sol
 # joined 0x67bb… (its source compiles to its code)
 ibc write "$C" increment '{"amount": 7}'
-# 22
+# "22"
 
 # alice sees bob's write
 ibc read "$C" count
-# 22
+# "22"
 ```
 
 What happens:
@@ -573,9 +573,9 @@ C=$(ibc deploy Chat '{"initialTopic": "lunch"}')
 ibc guest "$C" http://node1:2611 0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851 examples/contracts/Chat.sol
 # joined 0x7bf7… (its source compiles to its code)
 ibc write "$C" post '{"text": "hi from bob"}'
-# 0
+# "0"
 ibc read "$C" count                # read on alice's node, as bob
-# 1
+# "1"
 ibc contracts                      # Chat is listed with "role": "guest"
 ibc leave "$C"                     # always approved; bob's node forgets Chat
 # true
@@ -678,7 +678,7 @@ On the stream, each result is one line:
 ```
 data: {"request":"0x5d2c…","contract":null,"action":"register_agent","reply":true,"agent":"0x86D6…"}
 data: {"request":"0x67bb…","contract":"0x67bb…","action":"deploy_contract","reply":true,"state_root":"0x…","agent":"0x86D6…"}
-data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":15,"selector":"0x7cf5dab0","state_root":"0x…","agent":"0x86D6…"}
+data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":"15","selector":"0x7cf5dab0","state_root":"0x…","agent":"0x86D6…"}
 ```
 
 Match `request` with the id you got when you sent the request. Empty `data:` lines are
