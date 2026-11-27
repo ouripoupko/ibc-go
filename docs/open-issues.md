@@ -3,16 +3,8 @@
 The one list of what is missing, undecided or promised. Add an item here when it comes up, and
 remove it when it is done or dropped.
 
-- [Decisions to make](#decisions-to-make)
 - [Designed, not built](#designed-not-built)
 - [Not implemented yet](#not-implemented-yet)
-
-## Decisions to make
-
-- **The contract size limit.** 24,576 bytes, from go-ethereum's current fork rules. Their Amsterdam
-  rules raise it to 64 KiB. It is a change to the execution rules, so it depends on the
-  [execution rules version](#not-implemented-yet). Large contracts can be split into child contracts
-  today. See [GDI-Private #1](https://github.com/young-world-federalists/GDI-Private/issues/1).
 
 ## Designed, not built
 
