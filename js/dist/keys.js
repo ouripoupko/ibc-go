@@ -2,7 +2,7 @@
 //
 // An agent has two keys: its root key on the user's device (a passkey), which
 // signs registrations, consents, grants and transactions; and its node's key,
-// which signs calls silently under a grant from the root. Apps get a key of
+// which signs transactions silently under grants from the root. Apps get a key of
 // their own in the browser, which the node knows from the user's consent.
 // Every message is signed as its EIP-712 digest, inside an envelope that
 // carries the public key. See docs/keys.md; the Go side is package identity.
@@ -42,7 +42,8 @@ export const TYPES = {
         { name: 'agent', type: 'address' },
         { name: 'nodeKey', type: 'address' },
         { name: 'sourceHash', type: 'bytes32' },
-        { name: 'functions', type: 'string[]' },
+        { name: 'kind', type: 'string' },
+        { name: 'function', type: 'string' },
         { name: 'nonce', type: 'string' },
     ],
     Consent: [
@@ -51,6 +52,10 @@ export const TYPES = {
         { name: 'appKey', type: 'bytes' },
         { name: 'sourceHash', type: 'bytes32' },
         { name: 'read', type: 'bool' },
+        { name: 'public', type: 'bool' },
+        { name: 'deploy', type: 'bool' },
+        { name: 'join', type: 'bool' },
+        { name: 'leave', type: 'bool' },
         { name: 'functions', type: 'string[]' },
         { name: 'nonce', type: 'string' },
     ],
@@ -67,7 +72,6 @@ export const TYPES = {
         { name: 'time', type: 'uint64' },
         { name: 'nonce', type: 'string' },
     ],
-    Batch: [{ name: 'items', type: 'bytes32[]' }],
 };
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 // Bytes and hex.
@@ -151,7 +155,6 @@ function encodeValue(type, value) {
         }
         case 'bytes32': return fromHex(value);
         case 'bool': return encodeValue('uint64', value ? 1 : 0);
-        case 'bytes32[]': return keccak256(concat(...value.map((h) => fromHex(h))));
         case 'string[]': return keccak256(concat(...value.map((v) => keccak256(utf8(v)))));
         default: throw new Error(`unsupported EIP-712 type ${type}`);
     }
@@ -164,6 +167,46 @@ const domainSeparator = hashStruct('EIP712Domain', [{ name: 'name', type: 'strin
 /** The EIP-712 digest of a message of one of TYPES. A transaction's is its id. */
 export function digestOf(type, message) {
     return keccak256(concat(Uint8Array.of(0x19, 0x01), domainSeparator, hashStruct(type, TYPES[type], message)));
+}
+// Merkle trees: one signature over several messages signs the root of the
+// tree of their digests, and each message travels with its proof. An inner
+// node is keccak256(0x01 ‖ the smaller child ‖ the larger); a level with an
+// odd number of nodes moves its last node up. The same as the node's
+// (identity.MerkleTree).
+function merkleParent(a, b) {
+    return compare(a, b) > 0 ? keccak256(concat(Uint8Array.of(1), b, a)) : keccak256(concat(Uint8Array.of(1), a, b));
+}
+function compare(a, b) {
+    for (let i = 0; i < a.length; i++)
+        if (a[i] !== b[i])
+            return a[i] - b[i];
+    return 0;
+}
+/** The root of the tree that leaf and its proof are in. */
+export function merkleRoot(leaf, proof) {
+    return proof.reduce((h, p) => merkleParent(h, fromHex(p)), leaf);
+}
+/** The root of the tree of leaves, in order, and each leaf's proof. */
+export function merkleTree(leaves) {
+    const proofs = leaves.map(() => []);
+    let level = leaves.map((leaf, i) => ({ hash: leaf, under: [i] }));
+    while (level.length > 1) {
+        const next = [];
+        for (let i = 0; i < level.length; i += 2) {
+            const [a, b] = [level[i], level[i + 1]];
+            if (!b) {
+                next.push(a);
+                break;
+            }
+            for (const leaf of a.under)
+                proofs[leaf].push(toHex(b.hash));
+            for (const leaf of b.under)
+                proofs[leaf].push(toHex(a.hash));
+            next.push({ hash: merkleParent(a.hash, b.hash), under: [...a.under, ...b.under] });
+        }
+        level = next;
+    }
+    return { root: level[0]?.hash ?? new Uint8Array(32), proofs };
 }
 // Signers.
 /** A P-256 key made with WebCrypto (an app's key); the private key cannot be extracted. */
@@ -254,17 +297,25 @@ export async function sign(signer, type, message, label) {
     return { digest, envelope: await signer.signDigest(digest, { type, message, ...(label ? { label } : {}) }) };
 }
 /**
- * Signs several messages with one signature: one envelope for each, in
- * order. With a passkey, the user approves once.
+ * Signs several messages with one signature, over the root of their Merkle
+ * tree: one envelope for each, in order, with its proof. With a passkey, the
+ * user approves once.
  */
 export async function signBatch(signer, items) {
-    const digests = items.map(({ type, message }) => toHex(digestOf(type, message)));
-    const env = await signer.signDigest(digestOf('Batch', { items: digests }), { type: 'Batch', messages: items });
-    return items.map(() => ({ ...env, batch: digests }));
+    const { root, proofs } = merkleTree(items.map(({ type, message }) => digestOf(type, message)));
+    const env = await signer.signDigest(root, items.length === 1 ? items[0] : { type: 'Batch', messages: items });
+    return proofs.map((proof) => (proof.length ? { ...env, proof } : env));
 }
-/** A grant, certified by the root: lets the agent's node sign these functions of this source's contracts silently. */
-export async function certifyGrant(root, { agent, nodeKey, sourceHash, functions }) {
-    const grant = { agent, nodeKey, sourceHash, functions, nonce: nonce() };
-    const { envelope: signature } = await sign(root, 'Grant', grant);
-    return { grant, signature };
+/**
+ * The grants a consent needs for the agent's node: one for each function it
+ * names, one for deploys and one for joins if it allows them.
+ */
+export function grantsOf(consent, nodeKey) {
+    const grant = (kind, fn = '') => ({ agent: consent.agent, nodeKey, sourceHash: consent.sourceHash, kind, function: fn, nonce: nonce() });
+    return [
+        ...consent.functions.map((f) => grant('call', f)),
+        ...(consent.deploy ? [grant('deploy')] : []),
+        ...(consent.join ? [grant('join')] : []),
+        ...(consent.leave ? [grant('leave')] : []),
+    ];
 }

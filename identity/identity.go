@@ -2,8 +2,8 @@
 // signatures are checked (Verify, in envelope.go). An agent has two keys: its
 // root key, on the user's device, which signs its registration, its grants
 // and its transactions; and its node's key, which signs blocks, and signs
-// calls silently only under a grant from the root, which names the contract
-// code and the functions. Every message is signed as its EIP-712 digest, in
+// transactions silently only under grants from the root, each naming the
+// contract source and one call, deploy or join. Every message is signed as its EIP-712 digest, in
 // an envelope that carries the key and the grant (see docs/keys.md).
 package identity
 
@@ -171,10 +171,10 @@ func typedHash(td apitypes.TypedData) (ethcommon.Hash, error) {
 	return ethcommon.BytesToHash(digest), nil
 }
 
-// Verify checks that the transaction is well formed and signed by one of its
+// Verify checks that the transaction is well formed and signed by its
 // agent's root key, or by the agent's node under a grant, and returns its id.
-// A node may sign only calls to the functions its grant names; execution
-// then checks the grant's code hash and node against the contract. It uses
+// A node may sign only what its grant permits (Grant.Permits); execution
+// then checks a call's grant against the contract. It uses
 // no clock, so every partner reaches the same answer.
 func (s SignedTx) Verify() (ethcommon.Hash, error) {
 	if err := s.Tx.check(); err != nil {
@@ -192,15 +192,8 @@ func (s SignedTx) Verify() (ethcommon.Hash, error) {
 		return ethcommon.Hash{}, ErrBadSignature
 	}
 	if g := signer.Grant; g != nil {
-		if s.Tx.Kind != KindCall {
-			return ethcommon.Hash{}, errors.New("a node signs only calls: this transaction needs the root key")
-		}
-		body, err := s.Tx.ParseBody()
-		if err != nil {
+		if err := g.Permits(s.Tx); err != nil {
 			return ethcommon.Hash{}, err
-		}
-		if data := body.(*CallBody).Data; !g.Allows(data) {
-			return ethcommon.Hash{}, fmt.Errorf("the grant does not let the node call function %s: it needs the root key", hexutil.Encode(data[:4]))
 		}
 	}
 	return hash, nil
@@ -251,8 +244,14 @@ func (t Transaction) check() error {
 	default:
 		return fmt.Errorf("%w %q", ErrBadKind, t.Kind)
 	}
-	_, err := t.ParseBody()
-	return err
+	body, err := t.ParseBody()
+	if err != nil {
+		return err
+	}
+	if b, ok := body.(*LeaveBody); ok && b.Member != (ethcommon.Address{}) && b.Member != t.Agent {
+		return errors.New("an agent only leaves itself: no one removes another member")
+	}
+	return nil
 }
 
 // Bodies of the transaction kinds.
@@ -308,8 +307,10 @@ type (
 		// contract's.
 		SourceHash ethcommon.Hash `json:"sourceHash"`
 	}
+	// A leave is the agent's own: no one removes another, as no one adds
+	// another. Member, if set (older clients sent it), must be the agent.
 	LeaveBody struct {
-		Member ethcommon.Address `json:"member"`
+		Member ethcommon.Address `json:"member,omitempty"`
 	}
 	RotateKeyBody struct {
 		Node    string            `json:"node"` // the URL of the agent's new node
@@ -370,10 +371,6 @@ func (t Transaction) ParseBody() (any, error) {
 		}
 		if b.SourceHash == (ethcommon.Hash{}) {
 			return nil, errors.New("join body needs the sourceHash of the contract's source")
-		}
-	case *LeaveBody:
-		if b.Member == (ethcommon.Address{}) {
-			return nil, errors.New("leave body needs a member")
 		}
 	case *RotateKeyBody:
 		if b.NodeKey == (ethcommon.Address{}) || b.Node == "" {

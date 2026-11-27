@@ -169,25 +169,35 @@ async function showApps(c) {
   const writes = writeFunctions(c.abis);
   const apps = (await ibc.apps()).filter((a) => !a.permissions[`0x${'0'.repeat(64)}`]); // not this page's own keys
   $('#app-perms').replaceChildren(...apps.map((a) => {
-    const now = a.permissions[sourceHash]; // none saved: every function starts selected
-    const read = el('input', { type: 'checkbox', checked: now?.read ?? false });
+    const now = a.permissions[sourceHash]; // none saved: everything starts selected
+    const name = contractName(c.contract);
+    const box = (label, checked) => {
+      const input = el('input', { type: 'checkbox', checked });
+      return { input, node: el('label', { class: 'check' }, input, label) };
+    };
+    const read = box('Read this contract', now?.read ?? true);
+    const deploy = box(`Create new ${name} contracts`, now?.deploy ?? true);
+    const join = box(`Join ${name} contracts`, now?.join ?? true);
+    const leave = box(`Leave ${name} contracts`, now?.leave ?? true);
+    const isPublic = box(`Make your ${name} contracts public, or private again`, now?.public ?? false);
     const list = functionChecklist(writes, c.abis, now ? now.functions : null);
     const save = el('button', { class: 'secondary' }, 'Save');
-    const box = el('div', { class: 'app-perm', 'data-app': a.app },
+    const panel = el('div', { class: 'app-perm', 'data-app': a.app },
       el('h3', {}, new URL(a.app).host),
-      el('label', { class: 'check' }, read, 'Read this contract'),
+      read.node, deploy.node, join.node, leave.node, isPublic.node,
       writes.length ? el('p', { class: 'hint' }, 'Call these functions (your node signs them for you):') : null,
       writes.length ? list.node : null,
       save);
     save.addEventListener('click', () => busy(save, $('#apps-status'), async () => {
       status($('#apps-status'), 'Approve with your passkey…');
       const items = permissionItems(ibc, {
-        app: a.app, appKey: a.keys[0], sourceHash, read: read.checked, functions: list.chosen(),
+        app: a.app, appKey: a.keys[0], sourceHash, read: read.input.checked, public: isPublic.input.checked,
+        deploy: deploy.input.checked, join: join.input.checked, leave: leave.input.checked, functions: list.chosen(),
       });
       await registerPermission(ibc, items, await signBatch(ibc.root, items));
       status($('#apps-status'), `Saved for ${new URL(a.app).host}.`, 'ok');
     }));
-    return box;
+    return panel;
   }));
   $('#apps-card').classList.toggle('hidden', apps.length === 0);
 }

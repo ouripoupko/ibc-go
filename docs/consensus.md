@@ -256,9 +256,8 @@ configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transa
      refused. Otherwise, if the root contract defines `approve_partner(address)` (the deploy's
      `membership` lists it), `join` calls it as the joining agent; without it, every join is
      accepted (as the Python default did). `true` approves; `false` or a revert refuses;
-   - `leave` of oneself is always accepted; removing another member calls the root contract's
-     `approve_removal(address)` as the requesting member, and without that function it is
-     refused;
+   - `leave` is always accepted. It is the agent's own: no one removes another, as no one adds
+     another (a leave naming another member is not a valid transaction);
    - `rotate_key` by a member is always accepted. It names the agent's new node (URL and key):
      rotating a key means moving to another node, or replacing a compromised one.
 4. **Switch at the leader.** Let *L* be the leader whose part of τ's output holds the change. If
@@ -321,8 +320,8 @@ paper's proofs cover each configuration on its own, since membership is fixed wi
 ### Consequences
 
 - **One change at a time.** Changes made during a freeze wait for the next configuration.
-- **A disappearing member can stop a small contract for good.** Removing it needs a supermajority
-  of the current members, which in a two-member contract is both.
+- **A disappearing member can stop a small contract for good.** No one can remove it: only it can
+  leave. A contract makes progress while a supermajority of its members' nodes are reachable.
 - **Key rotation takes effect at the next switch.** Until then a stolen node key can act as one
   Byzantine miner.
 
@@ -367,14 +366,13 @@ The hosts cannot forge the guest's transactions, since every partner checks thei
 - **Events.** The guest's host sends the guest's node every reply of the contract, with the current
   members, so the guest's list of hosts stays up to date. If the host is no longer a member, the
   first member sends them.
-- **Leaving.** A guest may always leave. Its node forgets the contract at once. Removing a guest
-  calls the contract's `approve_removal`, as for a member.
+- **Leaving.** A guest may always leave. Its node forgets the contract at once. No one removes a
+  guest, as for a member.
 
 ### Limits
 
 - A guest cannot rotate its key: it leaves and joins again from its new node.
 - A guest cannot become a partner while it is a guest: it leaves first.
-- A removed guest's node learns of it at its next transaction or read, which the host refuses.
 - A guest's node does not check what its host answers to a read; a dishonest host can lie.
   Comparing the answers of several hosts is future work.
 - Only Cordial Miners contracts take guests.
@@ -431,7 +429,7 @@ all three variants with equivocating miners.
 | D6 | No shortcut for single-member contracts |
 | D7 | Push own blocks; pull missing ones by hash |
 | D8 | Blocks carry the creator's state root |
-| D9 | A member may always leave; removing another needs the contract's `approve_removal` |
+| D9 | A member may always leave; no one removes another |
 | D10 | Guests: a contract may take guests (`approve_guest`), who use it through a host and are not miners (§11) |
 | D11 | Joins name the contract's source hash; a new node joins on f+1 members' agreed point, from any member whose history checks, and only if the source compiles to the code (§10) |
 | — | Each contract chooses its protocol; one blocklace per contract |

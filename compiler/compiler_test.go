@@ -234,7 +234,8 @@ contract Club {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Membership, []string{"approve_partner", "approve_removal"}) {
+	// approve_removal is no membership function (no one removes another): not listed.
+	if !slices.Equal(r.Membership, []string{"approve_partner"}) {
 		t.Fatalf("membership = %v", r.Membership)
 	}
 	info, _ := json.Marshal(r.Compiler)

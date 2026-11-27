@@ -71,8 +71,11 @@ export declare const TYPES: {
         readonly name: "sourceHash";
         readonly type: "bytes32";
     }, {
-        readonly name: "functions";
-        readonly type: "string[]";
+        readonly name: "kind";
+        readonly type: "string";
+    }, {
+        readonly name: "function";
+        readonly type: "string";
     }, {
         readonly name: "nonce";
         readonly type: "string";
@@ -91,6 +94,18 @@ export declare const TYPES: {
         readonly type: "bytes32";
     }, {
         readonly name: "read";
+        readonly type: "bool";
+    }, {
+        readonly name: "public";
+        readonly type: "bool";
+    }, {
+        readonly name: "deploy";
+        readonly type: "bool";
+    }, {
+        readonly name: "join";
+        readonly type: "bool";
+    }, {
+        readonly name: "leave";
         readonly type: "bool";
     }, {
         readonly name: "functions";
@@ -128,10 +143,6 @@ export declare const TYPES: {
         readonly name: "nonce";
         readonly type: "string";
     }];
-    readonly Batch: readonly [{
-        readonly name: "items";
-        readonly type: "bytes32[]";
-    }];
 };
 /** The name of a signed message type. */
 export type MessageType = keyof typeof TYPES;
@@ -159,19 +170,35 @@ export interface Query {
     time: number;
     nonce: string;
 }
+/**
+ * Lets the agent's node sign one kind of transaction silently, for contracts
+ * of one source: a call of one function (by signature), a deploy, a join, or
+ * a leave.
+ */
 export interface Grant {
     agent: Address;
     nodeKey: Address;
     sourceHash: Hex;
-    functions: string[];
+    kind: 'call' | 'deploy' | 'join' | 'leave';
+    /** For a call: the function's signature, "pay(address,uint256)"; otherwise empty. */
+    function: string;
     nonce: string;
 }
+/** What the agent lets an app do, for contracts of one source; it stays on the agent's node. */
 export interface Consent {
     agent: Address;
     app: string;
     appKey: Hex;
     sourceHash: Hex;
+    /** Read without asking. */
     read: boolean;
+    /** Make the agent's copies of the source's contracts public (public_read), or private, without asking. */
+    public: boolean;
+    /** Have the node deploy the source, join contracts of it, and leave them, without asking. */
+    deploy: boolean;
+    join: boolean;
+    leave: boolean;
+    /** Have the node call these functions without asking, by signature. */
     functions: string[];
     nonce: string;
 }
@@ -190,9 +217,6 @@ export interface Publish {
     time: number;
     nonce: string;
 }
-export interface Batch {
-    items: Hex[];
-}
 /** The message of each type. */
 export interface Messages {
     Transaction: Transaction;
@@ -202,7 +226,6 @@ export interface Messages {
     Consent: Consent;
     Device: Device;
     Publish: Publish;
-    Batch: Batch;
 }
 /** One message to sign, with its type. */
 export type Item = {
@@ -219,8 +242,11 @@ export interface Envelope {
     sig: Hex;
     authenticatorData?: Hex;
     clientDataJSON?: string;
-    /** For one signature over several messages: their digests. */
-    batch?: Hex[];
+    /**
+     * For one signature over several messages: this message's Merkle proof.
+     * The key signed the root of the tree of the messages' digests (merkleRoot).
+     */
+    proof?: Hex[];
 }
 /** What a signer is asked to sign, for pages that show it to the user. */
 export type About = Item | {
@@ -270,6 +296,13 @@ export declare function checksum(address: string): Address;
 export declare function addressOf(publicKey: Uint8Array): Address;
 /** The EIP-712 digest of a message of one of TYPES. A transaction's is its id. */
 export declare function digestOf<T extends MessageType>(type: T, message: Messages[T]): Uint8Array;
+/** The root of the tree that leaf and its proof are in. */
+export declare function merkleRoot(leaf: Uint8Array, proof: Hex[]): Uint8Array;
+/** The root of the tree of leaves, in order, and each leaf's proof. */
+export declare function merkleTree(leaves: Uint8Array[]): {
+    root: Uint8Array;
+    proofs: Hex[][];
+};
 /** A P-256 key made with WebCrypto (an app's key); the private key cannot be extracted. */
 export declare function newP256Key(): Promise<P256Key>;
 /** A signer for a WebCrypto P-256 key: ECDSA with SHA-256 over the digest. */
@@ -302,12 +335,13 @@ export declare function sign<T extends MessageType>(signer: Signer, type: T, mes
     envelope: Envelope;
 }>;
 /**
- * Signs several messages with one signature: one envelope for each, in
- * order. With a passkey, the user approves once.
+ * Signs several messages with one signature, over the root of their Merkle
+ * tree: one envelope for each, in order, with its proof. With a passkey, the
+ * user approves once.
  */
 export declare function signBatch(signer: Signer, items: Item[]): Promise<Envelope[]>;
-/** A grant, certified by the root: lets the agent's node sign these functions of this source's contracts silently. */
-export declare function certifyGrant(root: Signer, { agent, nodeKey, sourceHash, functions }: Omit<Grant, 'nonce'>): Promise<{
-    grant: Grant;
-    signature: Envelope;
-}>;
+/**
+ * The grants a consent needs for the agent's node: one for each function it
+ * names, one for deploys and one for joins if it allows them.
+ */
+export declare function grantsOf(consent: Consent, nodeKey: Address): Grant[];

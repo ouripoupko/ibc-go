@@ -33,9 +33,6 @@ const (
 	SchemeWebAuthn = "webauthn"
 )
 
-// maxBatch bounds the number of messages one batch signature covers.
-const maxBatch = 16
-
 // Envelope is a signature with everything needed to check it: the scheme,
 // the public key, and, for the agent's node signing silently, the grant
 // that allows it. A partner can check a transaction from its envelope alone.
@@ -46,21 +43,24 @@ type Envelope struct {
 	// WebAuthn only.
 	AuthenticatorData hexutil.Bytes `json:"authenticatorData,omitempty"`
 	ClientDataJSON    string        `json:"clientDataJSON,omitempty"`
-	// When the agent's node signs a call silently: the root's grant.
+	// When the agent's node signs a transaction silently: the root's grant.
 	Certificate *Certificate `json:"certificate,omitempty"`
-	// For a batch signature: the digests of all the messages signed at
-	// once; the key signed the digest of the Batch.
-	Batch []ethcommon.Hash `json:"batch,omitempty"`
+	// For one signature over several messages: the message's Merkle proof.
+	// The key signed the root of a Merkle tree whose leaves are the
+	// messages' digests (see MerkleRoot); empty: it signed the digest itself.
+	Proof []ethcommon.Hash `json:"proof,omitempty"`
 }
 
-// Grant lets the agent's node sign calls for the agent, silently: calls to
-// the given functions of contracts made from the given source. The agent's
-// root key signs it; partners check every node-signed call against it.
+// Grant lets the agent's node sign one kind of transaction for the agent,
+// silently, for contracts of one source: calls to one function, deploys, or
+// joins. The agent's root key signs it; partners check every node-signed
+// transaction against it.
 type Grant struct {
 	Agent      ethcommon.Address `json:"agent"`
 	NodeKey    ethcommon.Address `json:"nodeKey"`    // the node that may sign
 	SourceHash ethcommon.Hash    `json:"sourceHash"` // SourceHash of the contract's Solidity source
-	Functions  []string          `json:"functions"`  // the functions it may call, by signature: "pay(address,uint256)"
+	Kind       string            `json:"kind"`       // KindCall, KindDeploy, KindJoin or KindLeave
+	Function   string            `json:"function"`   // for a call: the function, by signature, "pay(address,uint256)"; else empty
 	Nonce      string            `json:"nonce"`
 }
 
@@ -94,20 +94,10 @@ const (
 // for transactions). It is the only place where signatures are checked, and
 // it uses no clock: every partner reaches the same answer.
 func Verify(digest ethcommon.Hash, env Envelope, purpose Purpose) (Signer, error) {
-	signed := digest
-	if len(env.Batch) > 0 {
-		if len(env.Batch) > maxBatch {
-			return Signer{}, fmt.Errorf("a batch signs at most %d messages", maxBatch)
-		}
-		if !slices.Contains(env.Batch, digest) {
-			return Signer{}, errors.New("signature: the message is not in its batch")
-		}
-		var err error
-		if signed, err = BatchHash(env.Batch); err != nil {
-			return Signer{}, err
-		}
+	if len(env.Proof) > maxProof {
+		return Signer{}, fmt.Errorf("a Merkle proof has at most %d hashes", maxProof)
 	}
-	key, err := checkScheme(signed, env)
+	key, err := checkScheme(MerkleRoot(digest, env.Proof), env)
 	if err != nil {
 		return Signer{}, err
 	}
@@ -173,10 +163,57 @@ func (g Grant) check() error {
 	if g.Agent == (ethcommon.Address{}) || g.NodeKey == (ethcommon.Address{}) || g.SourceHash == (ethcommon.Hash{}) {
 		return errors.New("a grant names an agent, a node and a source hash")
 	}
-	if len(g.Functions) == 0 {
-		return errors.New("a grant names at least one function")
+	switch g.Kind {
+	case KindCall:
+		if !ValidSignature(g.Function) {
+			return fmt.Errorf("grant: %q is not a function signature, such as pay(address,uint256)", g.Function)
+		}
+	case KindDeploy, KindJoin, KindLeave:
+		if g.Function != "" {
+			return fmt.Errorf("a grant for a %s names no function", g.Kind)
+		}
+	default:
+		return fmt.Errorf("a grant is for a call, a deploy, a join or a leave, not %q", g.Kind)
 	}
-	return checkSignatures("grant", g.Functions)
+	return nil
+}
+
+// Permits checks that the grant lets its node sign this transaction: of the
+// grant's kind; a call to the grant's function; a deploy of the grant's
+// source, or a join that names it, by the grant's node. Execution checks
+// the rest against the contract: that a call's or a leave's contract is of
+// the grant's source, and that the node is still the agent's node there.
+func (g Grant) Permits(t Transaction) error {
+	if t.Kind != g.Kind {
+		return fmt.Errorf("the grant lets the node sign a %s, not a %s: it needs the root key", g.Kind, t.Kind)
+	}
+	body, err := t.ParseBody()
+	if err != nil {
+		return err
+	}
+	switch b := body.(type) {
+	case *CallBody:
+		if !bytes.Equal(Selector(g.Function), b.Data[:4]) {
+			return fmt.Errorf("the grant does not let the node call function %s: it needs the root key", hexutil.Encode(b.Data[:4]))
+		}
+	case *DeployBody:
+		if SourceHash(b.Source) != g.SourceHash {
+			return errors.New("the grant is for another source than the deploy's")
+		}
+		if b.NodeKey != g.NodeKey {
+			return errors.New("the deploy names another node than the grant's")
+		}
+	case *JoinBody:
+		if b.SourceHash != g.SourceHash {
+			return errors.New("the grant is for another source than the join's")
+		}
+		if b.NodeKey != g.NodeKey {
+			return errors.New("the join names another node than the grant's")
+		}
+		// A leave names no source: partners check the grant against the
+		// contract, as for a call.
+	}
+	return nil
 }
 
 // checkScheme verifies the signature of signed by the envelope's key, and
@@ -300,7 +337,8 @@ func (g Grant) TypedData() apitypes.TypedData {
 				{Name: "agent", Type: "address"},
 				{Name: "nodeKey", Type: "address"},
 				{Name: "sourceHash", Type: "bytes32"},
-				{Name: "functions", Type: "string[]"},
+				{Name: "kind", Type: "string"},
+				{Name: "function", Type: "string"},
 				{Name: "nonce", Type: "string"},
 			},
 		},
@@ -310,7 +348,8 @@ func (g Grant) TypedData() apitypes.TypedData {
 			"agent":      g.Agent.Hex(),
 			"nodeKey":    g.NodeKey.Hex(),
 			"sourceHash": g.SourceHash.Hex(),
-			"functions":  stringList(g.Functions),
+			"kind":       g.Kind,
+			"function":   g.Function,
 			"nonce":      g.Nonce,
 		},
 	}
@@ -327,22 +366,4 @@ func stringList(items []string) []any {
 		out[i] = s
 	}
 	return out
-}
-
-// BatchHash is what one signature over several messages signs: the EIP-712
-// digest of Batch { bytes32[] items }.
-func BatchHash(items []ethcommon.Hash) (ethcommon.Hash, error) {
-	list := make([]any, len(items))
-	for i, h := range items {
-		list[i] = h.Hex()
-	}
-	return typedHash(apitypes.TypedData{
-		Types: apitypes.Types{
-			"EIP712Domain": domainType,
-			"Batch":        {{Name: "items", Type: "bytes32[]"}},
-		},
-		PrimaryType: "Batch",
-		Domain:      domain(),
-		Message:     apitypes.TypedDataMessage{"items": list},
-	})
 }

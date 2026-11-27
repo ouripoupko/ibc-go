@@ -426,8 +426,8 @@ func (s *State) advance(callErr error, extra ...map[string]any) (Result, error) 
 }
 
 // Decide applies the record of a membership change. If the root contract
-// defines function (a membership function: approve_partner, approve_guest or
-// approve_removal), it is called as caller with subject, and decides: true
+// defines function (a membership function: approve_partner or
+// approve_guest), it is called as caller with subject, and decides: true
 // approves, anything else (false, a revert) refuses. Otherwise the decision
 // is def. An empty function also means def. The decision is stored in the
 // contract document under KeyDecisionPrefix+id, in the same update that

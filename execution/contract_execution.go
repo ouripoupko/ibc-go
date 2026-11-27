@@ -326,8 +326,9 @@ func (c *ContractExecution) checkGrant(agent string, g *identity.Grant) error {
 //     approved;
 //   - a guest's join: approve_guest(joiner), called as the joiner; by
 //     default, refused;
-//   - leave: always approved for oneself; removing another member calls
-//     approve_removal(member) as the requester; by default, refused;
+//   - leave (the agent's own: no one removes another): approved, unless
+//     the agent's node signed it under a grant that does not fit the
+//     contract (checkGrant);
 //   - rotate_key: approved.
 //
 // The decision is stored with the cursor, and the partners collection is
@@ -366,13 +367,22 @@ func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
 			err = c.Connect(b.Node, agent.Hex(), b.Profile, b.NodeKey.Hex())
 		}
 	case *identity.LeaveBody:
-		if b.Member == agent {
-			approved, res, err = c.state.Decide(agent.Hex(), "", b.Member, record.Timestamp, id, true)
-		} else {
-			approved, res, err = c.state.Decide(agent.Hex(), identity.ApproveRemoval, b.Member, record.Timestamp, id, false)
+		if b.Member != (ethcommon.Address{}) && b.Member != agent {
+			// No one removes another (consensus refuses it before this).
+			approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+			break
 		}
+		if g := record.Tx.Grant(); g != nil {
+			// Signed by the agent's node: the grant must be for this code
+			// and for the agent's current node here, as for a call.
+			if c.checkGrant(agent.Hex(), g) != nil {
+				approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+				break
+			}
+		}
+		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, true)
 		if err == nil && approved {
-			err = c.partnersDB.Delete(b.Member.Hex())
+			err = c.partnersDB.Delete(agent.Hex())
 		}
 	case *identity.RotateKeyBody:
 		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, true)

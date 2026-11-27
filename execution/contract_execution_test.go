@@ -454,8 +454,8 @@ func joinBody(key *ecdsa.PrivateKey) string {
 	return fmt.Sprintf(`{"node":"http://node.example","nodeKey":%q,"profile":"p","sourceHash":%q}`, identity.Address(key).Hex(), testSourceHash)
 }
 
-// A contract without approve_partner and approve_removal: joins are
-// approved, leaving oneself is approved, removing others is refused.
+// A contract without approve_partner: joins are approved, leaving oneself is
+// approved, and no one removes another.
 func TestMembershipDecisionsByDefault(t *testing.T) {
 	a := newAgent(t, alice)
 	carol := newKey(t)
@@ -473,10 +473,11 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatalf("stored decision = %v, %v", approved, known)
 	}
 
-	removal := signedRecord(t, carol, identity.KindLeave, contract,
-		fmt.Sprintf(`{"member":%q}`, common.AgentAddress(alice).Hex()), ts)
-	if out := a.apply(t, removal); out.Decision == nil || *out.Decision {
-		t.Fatalf("removing another member without approve_removal: %+v", out)
+	// A removal of another member is not a valid transaction.
+	removal, _ := identity.SignTx(identity.Transaction{Kind: identity.KindLeave, Contract: contract, Agent: identity.Address(carol),
+		Nonce: "r", Body: fmt.Sprintf(`{"member":%q}`, common.AgentAddress(alice).Hex())}, identity.Secp256k1Signer{Key: carol})
+	if _, err := removal.Verify(); err == nil {
+		t.Fatal("a removal of another member was accepted")
 	}
 
 	newNode := newKey(t)
@@ -490,8 +491,7 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatalf("partner after rotation = %v", p)
 	}
 
-	leave := signedRecord(t, carol, identity.KindLeave, contract,
-		fmt.Sprintf(`{"member":%q}`, identity.Address(carol).Hex()), ts)
+	leave := signedRecord(t, carol, identity.KindLeave, contract, `{}`, ts)
 	if out := a.apply(t, leave); out.Decision == nil || !*out.Decision {
 		t.Fatalf("leave outcome = %+v", out)
 	}
@@ -499,12 +499,12 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatal("carol is still a partner after leaving")
 	}
 	// Decisions do not touch the EVM state, but each advances the cursor.
-	if bn, _ := a.doc.Get(common.KeyBlockNumber); bn != uint64(5) {
-		t.Fatalf("block_number = %v, want 5", bn)
+	if bn, _ := a.doc.Get(common.KeyBlockNumber); bn != uint64(4) {
+		t.Fatalf("block_number = %v, want 4", bn)
 	}
 }
 
-// The Club contract decides: only invited agents join, only the owner removes.
+// The Club contract decides: only invited agents join.
 func TestMembershipPolicies(t *testing.T) {
 	owner, bob, carol := newKey(t), newKey(t), newKey(t)
 	bin, _ := os.ReadFile("../testdata/Club.bin")
@@ -512,7 +512,7 @@ func TestMembershipPolicies(t *testing.T) {
 	doc := common.NewMemoryDocument(map[string]any{
 		common.KeyPID: identity.Address(owner).Hex(), common.KeyAddress: "http://owner.example",
 		common.KeyCode: strings.TrimSpace(string(bin)), KeySource: testSource,
-		common.KeyMembership: []any{identity.ApprovePartner, identity.ApproveRemoval},
+		common.KeyMembership: []any{identity.ApprovePartner},
 	})
 	a := &agent{me: alice, doc: doc, db: rawdb.NewMemoryDatabase(), ledger: &MemoryLedger{}}
 	a.exec = NewContractExecution(a.doc, contract, alice, a.db, a.ledger)
@@ -535,17 +535,6 @@ func TestMembershipPolicies(t *testing.T) {
 		if out.Decision == nil || *out.Decision != tc.want {
 			t.Errorf("%s joins: %+v, want %v", tc.name, out, tc.want)
 		}
-	}
-	remove := func(by, member *ecdsa.PrivateKey) bool {
-		out := a.apply(t, signedRecord(t, by, identity.KindLeave, contract,
-			fmt.Sprintf(`{"member":%q}`, identity.Address(member).Hex()), ts))
-		return out.Decision != nil && *out.Decision
-	}
-	if remove(bob, owner) {
-		t.Error("bob removed the owner")
-	}
-	if !remove(owner, bob) {
-		t.Error("the owner could not remove bob")
 	}
 }
 
@@ -690,7 +679,7 @@ func TestGuests(t *testing.T) {
 	if out := post(guest); out.Err != nil || fmt.Sprint(decoded(t, chat, "post", out.Value)) != "0" {
 		t.Fatalf("the guest's call: %+v", out)
 	}
-	leave := signedRecord(t, guest, identity.KindLeave, contract, fmt.Sprintf(`{"member":%q}`, identity.Address(guest).Hex()), ts)
+	leave := signedRecord(t, guest, identity.KindLeave, contract, `{}`, ts)
 	if out := a.apply(t, leave); out.Decision == nil || !*out.Decision {
 		t.Fatalf("guest leave: %+v", out)
 	}

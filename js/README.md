@@ -25,31 +25,44 @@ import { IbcApp } from '@ouripoupko/ibc';
 const app = await IbcApp.open('https://node.example');   // the user's node
 // app.agent: the user's agent id, once the user approved the app; null before.
 
-// From a click (browsers open the approval page only from a click):
-const agent = await app.connect();      // who the user is: they sign in, or create an identity
 // A source is the contract's files, by path; they import each other by these paths.
 const source = { 'Chat.sol': await (await fetch('/Chat.sol')).text() };
-const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });
-// The user approves on their node: the deploy, and what the app may do without asking.
 
-await app.write(chat, 'post', { text: 'hi' });             // silent, if the user allowed "post"
-await app.read(chat, 'topic');                             // silent, if the user allowed reading
-await app.write(chat, 'setTopic', { newTopic: 'dinner' }); // opens the node: the user approves
+// From a click (browsers open the approval page only from a click): the user trusts the app, once.
+// Everything is allowed without asking, but the functions the app excludes.
+await app.trust([{ source, exclude: ['setTopic'] }]);
+// app.agent: now the user's agent id.
+
+const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });   // silent
+await app.write(chat, 'post', { text: 'hi' });             // silent
+await app.read(chat, 'topic');                             // silent
+await app.write(chat, 'setTopic', { newTopic: 'dinner' }); // excluded: opens the node, the user approves
 app.onEvent((event) => console.log(event));                 // events of the app's contracts
 ```
 
-`read` and `write` try silently first, and open the approval page when the node says the user must
-approve. They resolve with the function's result, and reject with an `IbcError` when the
+`trust` takes a list of sources, each `{ source, contract, public, exclude }`: `contract` names the
+contract if the source has several; `public: true` asks to also make the user's copies of its
+contracts public, or private again (a profile, for example); `exclude` lists functions, by name or signature, that the node
+should ask the user about each time (payments, votes). The user sees it as one question, with the
+details folded away, and approves it with one passkey prompt. `app.connect()` only asks who the
+user is, with no permissions.
+
+`deploy`, `join`, `leave`, `setPublic`, `read` and `write` try silently first, and open the approval page when the node
+says the user must approve: for a source the user did not trust the app with, the page asks for
+that action and the app's permissions for the source at once (with `public` and `exclude`, as for
+`trust`). They resolve with the function's result, and reject with an `IbcError` when the
 contract failed the call: a revert (`execution reverted: …`), an argument the function does not take
 or lacks, a value of the wrong type, an unknown function. Also: `app.permit(contract)` asks for permissions on an existing contract, and
 `app.join(contract, memberNode, memberAgent, { source, guest, contractName })` asks the user to join one, as a
 partner or as a guest (`contractName`, `Name` or `path:Name`, if the source has several contracts).
+`app.leave(contract)` leaves a contract, and resolves with the decision (no one removes another).
 
 ## Joining
 
-The app sends the contract's source with the join. The user reads it on their node, and approves
-the join, the app's permissions and the public choice at once. The join names the source's hash:
-the members refuse it if it is not the contract's. The approval window closes as soon as the join is
+The app passes the contract's source to `join`. If the user trusts the app with this source, the
+node joins silently, naming only the source's hash. Otherwise the user reads the source on their
+node, and approves the join, the app's permissions and the public choice at once. Either way the
+join names the source's hash: the members refuse it if it is not the contract's. The approval window closes as soon as the join is
 sent, and `join` resolves with its id; the outcome arrives later, as an event:
 
 ```js
@@ -70,12 +83,13 @@ while the stream is closed are lost. `Ibc.join` (for tools) works the same, with
 
 A user may let anyone read their copy of a contract, unsigned: its `view` and `pure` functions run
 with `msg.sender` the zero address, so the contract decides what an unknown reader sees. The app
-proposes it, and the user decides on the approval page:
+proposes it, and the user decides on the approval page. If the user's trust for the source lets
+the app (it asked with `public: true`), it does so silently; otherwise the approval page asks:
 
 ```js
-const board = await app.deploy({ source, public: true });   // the box starts ticked
+const board = await app.deploy({ source, public: true });   // public once live
 await app.join(contract, memberNode, memberAgent, { source, public: true });
-await app.permit(contract, { public: false });              // propose making it private again
+await app.setPublic(contract, false);                       // private again
 
 // Anyone, with no key, in any page or in Node.js:
 import { Ibc } from '@ouripoupko/ibc';
@@ -133,7 +147,7 @@ the ABIs the deploy carries, the node encodes the call, and the root signs the c
 `functionOf`, `functionsOf` and `signatureOf` do the finding, and permissions name functions by
 signature.
 
-The signing functions (EIP-712 digests, passkeys, WebCrypto keys, batches) are exported too, and
+The signing functions (EIP-712 digests, passkeys, WebCrypto keys, Merkle batches) are exported too, and
 from `@ouripoupko/ibc/keys` alone.
 
 ## Versions

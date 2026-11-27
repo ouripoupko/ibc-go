@@ -23,7 +23,7 @@
 #                                                or a .json of its files by path (as its page copies them);
 #                                                waits for the outcome
 #   ibc.sh guest CONTRACT MEMBER_URL MEMBER_ID SOURCE   join as a guest: no copy here; calls and reads go to the member
-#   ibc.sh leave CONTRACT [MEMBER_ID]            leave a contract (or ask to remove a member)
+#   ibc.sh leave CONTRACT                        leave a contract
 #   ibc.sh public CONTRACT                       let anyone read your copy, unsigned
 #   ibc.sh private CONTRACT                      stop it
 #   ibc.sh anyone AGENT CONTRACT METHOD [VALUES_JSON] [AT]   read a public contract, unsigned, as anyone
@@ -252,9 +252,8 @@ join | guest)
     ;;
 leave)
     need_key
-    contract=${1:?usage: ibc.sh leave CONTRACT [MEMBER_ID]}
-    member=${2:-$AGENT}
-    tx=$(sign leave "$contract" "$(jq -cn --arg m "$member" '{member: $m}')")
+    contract=${1:?usage: ibc.sh leave CONTRACT}
+    tx=$(sign leave "$contract" '{}')
     event=$(submit_and_wait "$contract" PUT "$AGENT" leave_contract "$tx")
     jq -c .reply <<<"$event"
     ;;

@@ -8,7 +8,7 @@ import { Ibc, IbcError, needsApproval, functionsOf, functionOf, signatureOf } fr
 
 export { functionsOf, functionOf, signatureOf };
 import {
-  addressOf, choosePasskey, createPasskey, fromHex, newP256Key, nonce, passkeySigner, signBatch, sign, sourceHashOf, toHex,
+  addressOf, choosePasskey, createPasskey, fromHex, grantsOf, newP256Key, nonce, passkeySigner, signBatch, sign, sourceHashOf, toHex,
 } from './js/index.js';
 
 export { IbcError };
@@ -89,13 +89,15 @@ export function functionLabel(f, abis) {
 /**
  * Checkboxes for write functions, with an "All functions" toggle above the
  * indented list when there are several. selected: the checked signatures, or
- * null for all. Returns the node to show and a reader of the checked ones.
+ * null for all; notes: a remark to show after a function, by signature.
+ * Returns the node to show, a reader of the checked ones, and the boxes.
  */
-export function functionChecklist(writes, abis, selected = null) {
+export function functionChecklist(writes, abis, selected = null, notes = {}) {
   const boxes = writes.map((f) => el('input', { type: 'checkbox', value: f.signature, checked: !selected || selected.includes(f.signature) }));
-  const rows = writes.map((f, i) => el('label', { class: 'check' }, boxes[i], functionLabel(f, abis)));
+  const rows = writes.map((f, i) => el('label', { class: 'check' }, boxes[i], functionLabel(f, abis),
+    notes[f.signature] ? el('span', { class: 'hint' }, ` — ${notes[f.signature]}`) : null));
   const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
-  if (writes.length < 2) return { node: el('div', {}, ...rows), chosen };
+  if (writes.length < 2) return { node: el('div', {}, ...rows), chosen, boxes };
   const all = el('input', { type: 'checkbox' });
   const sync = () => {
     const on = boxes.filter((b) => b.checked).length;
@@ -105,36 +107,31 @@ export function functionChecklist(writes, abis, selected = null) {
   all.addEventListener('change', () => { boxes.forEach((b) => { b.checked = all.checked; }); sync(); });
   boxes.forEach((b) => b.addEventListener('change', sync));
   sync();
-  return { node: el('div', {}, el('label', { class: 'check all' }, all, 'All functions'), el('div', { class: 'fn-list' }, ...rows)), chosen };
+  return { node: el('div', {}, el('label', { class: 'check all' }, all, 'All functions'), el('div', { class: 'fn-list' }, ...rows)), chosen, boxes: [all, ...boxes] };
 }
 
 /**
  * The messages that record what an app may do without asking, for contracts
- * of one source: the consent, and the grant for this node if it names functions.
+ * of one source: the consent, and the grants it needs for this node (one for
+ * each function, and one each for deploys, joins and leaves).
  */
-export function permissionItems(ibc, { app, appKey, sourceHash, read, functions }) {
-  const items = [{
-    type: 'Consent',
-    message: { agent: ibc.agent, app, appKey, sourceHash, read, functions, nonce: nonce() },
-  }];
-  if (functions.length) {
-    items.push({ type: 'Grant', message: { agent: ibc.agent, nodeKey: ibc.nodeKey, sourceHash, functions, nonce: nonce() } });
-  }
-  return items;
+export function permissionItems(ibc, { app, appKey, sourceHash, read, public: isPublic = false, deploy = false, join = false, leave = false, functions }) {
+  const consent = { agent: ibc.agent, app, appKey, sourceHash, read, public: isPublic, deploy, join, leave, functions, nonce: nonce() };
+  return [{ type: 'Consent', message: consent }, ...grantsOf(consent, ibc.nodeKey).map((g) => ({ type: 'Grant', message: g }))];
 }
 
-/** Records a consent (and grant) the root signed: items and their envelopes, from permissionItems. */
+/** Records a consent and its grants the root signed: items and their envelopes, from permissionItems. */
 export function registerPermission(ibc, items, envs) {
-  const at = (type) => items.findIndex((i) => i.type === type);
-  const g = at('Grant');
-  return ibc.registerApp({ consent: items[at('Consent')].message, signature: envs[at('Consent')] },
-    g >= 0 ? { grant: items[g].message, signature: envs[g] } : null);
+  const at = items.findIndex((i) => i.type === 'Consent');
+  const grants = items.flatMap((item, i) => (item.type === 'Grant' ? [{ grant: item.message, signature: envs[i] }] : []));
+  return ibc.registerApp({ consent: items[at].message, signature: envs[at] }, grants);
 }
 
 /** The consent for this page's key: read every contract, call nothing silently. */
 function pageConsent(agent, pageKey) {
   return {
-    agent, app: location.origin, appKey: toHex(pageKey.publicKey), sourceHash: ZERO_HASH, read: true, functions: [], nonce: nonce(),
+    agent, app: location.origin, appKey: toHex(pageKey.publicKey), sourceHash: ZERO_HASH, read: true,
+    public: false, deploy: false, join: false, leave: false, functions: [], nonce: nonce(),
   };
 }
 
@@ -348,13 +345,12 @@ const words = (...parts) => `Sign request: ${parts.filter((p) => p !== '' && p !
 /** One line saying what is being signed, by its EIP-712 type. */
 function explain(type, m, batch) {
   const body = parseBody(m.body ?? '');
-  const self = String(body.member).toLowerCase() === String(m.agent).toLowerCase();
   if (type === 'Batch') {
     if (batch?.some((b) => b.type === 'Registration')) return words('create identity on', location.host);
     const tx = batch?.find((b) => b.type === 'Transaction');
     if (tx) return tx.label ? words(tx.label) : explain('Transaction', tx.message);
-    const consent = batch?.find((b) => b.type === 'Consent');
-    if (consent) return explain('Consent', consent.message);
+    const consents = batch?.filter((b) => b.type === 'Consent') ?? [];
+    if (consents.length) return words('trust', new URL(consents[0].message.app).host);
     const query = batch?.find((b) => b.type === 'Query');
     if (query) return explain('Query', query.message);
     const publish = batch?.find((b) => b.type === 'Publish');
@@ -368,13 +364,13 @@ function explain(type, m, batch) {
     case 'Consent:': return words('allow', new URL(m.app).host);
     case 'Device:': return words('connect', new URL(m.app).host);
     case 'Publish:': return words(m.public ? 'make public' : 'make private', short(m.contract));
-    case 'Grant:': return words('let your node call', m.functions.join(' '));
+    case 'Grant:': return m.kind === 'call' ? words('let your node call', m.function) : words('let your node', m.kind);
     case 'Query:contract_read': return words('read', body.method, values(body.values));
     case 'Query:revoke_app': return words('disconnect app');
     case 'Transaction:deploy': return words('deploy', body.name);
     case 'Transaction:call': return words('call', body.to ? short(body.to) : short(m.contract));
     case 'Transaction:join': return words(body.guest ? 'join as a guest' : 'join', short(m.contract));
-    case 'Transaction:leave': return self ? words('leave', short(m.contract)) : words('remove', short(body.member));
+    case 'Transaction:leave': return words('leave', short(m.contract));
     case 'Transaction:rotate_key': return words('move to', body.node);
     default: return words(type ?? '', m.kind ?? m.action ?? '');
   }

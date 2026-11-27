@@ -91,7 +91,7 @@ func TestRegistration(t *testing.T) {
 	}
 	// Only the root key registers: not the node, even under a grant.
 	cert, _ := CertifyGrant(Grant{Agent: reg.Agent, NodeKey: Address(node), SourceHash: ethcommon.HexToHash("0x01"),
-		Functions: []string{"m()"}, Nonce: "n"}, Secp256k1Signer{Key: key})
+		Kind: KindCall, Function: "m()", Nonce: "n"}, Secp256k1Signer{Key: key})
 	byNode, _ := SignRegistration(reg, Secp256k1Signer{Key: node, Cert: cert})
 	if _, _, err := byNode.Verify(); err == nil || !strings.Contains(err.Error(), "signed by the root key") {
 		t.Fatalf("registration by the node: %v", err)

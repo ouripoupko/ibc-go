@@ -262,21 +262,13 @@ func (c *client) write(contract, method string, values map[string]any) any {
 func (c *client) connectApp(appKey *ecdsa.PrivateKey, codeHash ethcommon.Hash, read bool, functions ...string) any {
 	c.t.Helper()
 	agent := identity.Address(c.key)
-	consent, err := identity.SignConsent(identity.Consent{Agent: agent, App: "https://app.example",
-		AppKey: identity.PublicKey(appKey), SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()}, c.writer)
+	consent, grants, err := identity.SignPermission(identity.Consent{Agent: agent, App: "https://app.example",
+		AppKey: identity.PublicKey(appKey), SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()},
+		ethcommon.HexToAddress(c.nodeKey), c.writer)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	body := map[string]any{"consent": consent}
-	if len(functions) > 0 {
-		grant, err := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
-			SourceHash: codeHash, Functions: functions, Nonce: identity.NewNonce()}, c.writer)
-		if err != nil {
-			c.t.Fatal(err)
-		}
-		body["grant"] = grant
-	}
-	return c.request("PUT", "register_app", "", "", body)
+	return c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grants": grants})
 }
 
 // appWrite asks the node, as the app, to call method silently; the node signs
@@ -435,16 +427,21 @@ func TestChat(t *testing.T) {
 		`{"message":"reading this contract needs your approval on your node's page"}`)
 	expect(t, "post still silent", c.appWrite(app, chat, "post", map[string]any{"text": "again"}), `1`)
 
-	// A grant names functions the consent does not: refused.
+	// A grant for a function the consent does not name: refused; and a
+	// missing grant: refused.
 	bad, _ := identity.NewP256Key()
 	agent := identity.Address(c.key)
-	consent, _ := identity.SignConsent(identity.Consent{Agent: agent, App: "https://app.example", AppKey: identity.PublicKey(bad),
-		SourceHash: chatCode, Read: true, Functions: []string{"post(string)"}, Nonce: "n"}, c.writer)
-	grant, _ := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
-		SourceHash: chatCode, Functions: []string{"post(string)", "setTopic(string)"}, Nonce: "n"}, c.writer)
-	got := c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grant": grant})
-	if !strings.Contains(fmt.Sprint(got), "does not match") {
-		t.Errorf("mismatched grant: %v", got)
+	consent, grants, _ := identity.SignPermission(identity.Consent{Agent: agent, App: "https://app.example", AppKey: identity.PublicKey(bad),
+		SourceHash: chatCode, Read: true, Functions: []string{"post(string)"}, Nonce: "n"}, ethcommon.HexToAddress(c.nodeKey), c.writer)
+	extra, _ := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
+		SourceHash: chatCode, Kind: identity.KindCall, Function: "setTopic(string)", Nonce: "n"}, c.writer)
+	got := c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grants": append(grants, extra)})
+	if !strings.Contains(fmt.Sprint(got), "does not ask for") {
+		t.Errorf("an extra grant: %v", got)
+	}
+	got = c.request("PUT", "register_app", "", "", map[string]any{"consent": consent})
+	if !strings.Contains(fmt.Sprint(got), "needs a grant") {
+		t.Errorf("a missing grant: %v", got)
 	}
 }
 
@@ -529,7 +526,7 @@ func TestChatGuest(t *testing.T) {
 	expect(t, "no Counter for bob", bob.getContract(counter), `{}`)
 
 	// Bob leaves: his node forgets the contract.
-	leave := bob.sign(identity.KindLeave, chat, map[string]any{"member": bob.agent})
+	leave := bob.sign(identity.KindLeave, chat, map[string]any{})
 	expect(t, "bob leaves", bob.await(bob.request("PUT", "leave_contract", chat, "", leave))["reply"], `true`)
 	expect(t, "bob's read after leaving", bob.read(chat, "count", nil), `{"message":"no such contract"}`)
 	expect(t, "alice's count", alice.read(chat, "count", nil), `4`)

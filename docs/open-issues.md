@@ -29,18 +29,6 @@ remove it when it is done or dropped.
 
 ## Designed, not built
 
-- **One approval for an app, with Merkle grants.** One root signature over a Merkle tree of typed
-  leaves (registration, connecting the app, consents, grants, deploys), so a new app needs one
-  passkey prompt. For each call, partners receive only the grant leaf for that function and its
-  proof path. This replaces the current flat `batch` list. Leaves always name the agent's node,
-  never a browser key ([trust model](keys.md#3-what-partners-check)). The next upgrade wipes the
-  two live servers, so no period accepting both formats is needed.
-- **The app proposes its default permissions.** Today an app can propose only `public`. With this,
-  it would also propose which functions start ticked. The node shows every detail, and the user can
-  overrule.
-- **Sign-in in one prompt.** Choosing the passkey could also sign the page's key (and the app's
-  request), instead of using a second prompt. It needs leaves that don't name the agent; the agent
-  comes from the signing key.
 - **Revoking a node.** A root-signed revocation, ordered in each contract, that partners apply from
   its position. Today a grant ends only when the agent moves to another node. Rare, so it may be
   complicated. Revoking an app already works: the node forgets it.
@@ -52,8 +40,7 @@ remove it when it is done or dropped.
 - **Recovering an identity** whose passkey is lost: future work, through trusted friends.
 - **A native app for the root key.** The root passkey belongs to the node's web address for now.
 - **Contract events.** Logs emitted by contracts are discarded.
-- **Guests' trust in hosts.** A guest's node takes a host's answer to a read as it is, and is not
-  told when the guest is removed (it learns at its next call). See
+- **Guests' trust in hosts.** A guest's node takes a host's answer to a read as it is. See
   [guests](consensus.md#11-guests).
 - **Unverified refusals.** A `join_result` refusal is accepted from any node, so a stranger could
   tell a joining agent that it was refused. The welcome's configuration is trusted from the

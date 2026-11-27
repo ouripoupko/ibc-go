@@ -267,13 +267,7 @@ func (m *Miner) txAllowed(stx identity.SignedTx, id ethcommon.Hash, cfg *Config)
 			return fmt.Errorf("%s is already a member", tx.Agent.Hex())
 		}
 	case identity.KindCall:
-	case identity.KindLeave:
-		if !member {
-			body, err := tx.ParseBody()
-			if err != nil || body.(*identity.LeaveBody).Member != tx.Agent {
-				return fmt.Errorf("%s is not a member", tx.Agent.Hex())
-			}
-		}
+	case identity.KindLeave: // a member's, or a guest's
 	default:
 		if !member {
 			return fmt.Errorf("%s is not a member", tx.Agent.Hex())
@@ -283,7 +277,7 @@ func (m *Miner) txAllowed(stx identity.SignedTx, id ethcommon.Hash, cfg *Config)
 }
 
 // ConfigChange reports whether a transaction changes the configuration cfg:
-// a member's join, a member's leave or removal, or a key rotation. A guest's
+// a member's join, a member's leave, or a key rotation. A guest's
 // join and leave are ordinary transactions.
 func ConfigChange(stx identity.SignedTx, cfg *Config) bool {
 	switch stx.Tx.Kind {
@@ -291,8 +285,7 @@ func ConfigChange(stx identity.SignedTx, cfg *Config) bool {
 		body, err := stx.Tx.ParseBody()
 		return err == nil && !body.(*identity.JoinBody).Guest
 	case identity.KindLeave:
-		body, err := stx.Tx.ParseBody()
-		return err == nil && cfg.IsMember(body.(*identity.LeaveBody).Member)
+		return cfg.IsMember(stx.Tx.Agent)
 	case identity.KindRotateKey:
 		return true
 	}
@@ -656,7 +649,7 @@ func (m *Miner) switchConfig(leader *Block, accepted []*change) error {
 		case *identity.JoinBody:
 			next.Members = append(next.Members, Member{Agent: c.Tx.Tx.Agent, NodeKey: b.NodeKey, Node: b.Node})
 		case *identity.LeaveBody:
-			next.Members = slices.DeleteFunc(next.Members, func(mb Member) bool { return mb.Agent == b.Member })
+			next.Members = slices.DeleteFunc(next.Members, func(mb Member) bool { return mb.Agent == c.Tx.Tx.Agent })
 		case *identity.RotateKeyBody:
 			for i := range next.Members {
 				if next.Members[i].Agent == c.Tx.Tx.Agent {

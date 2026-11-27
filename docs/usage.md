@@ -118,19 +118,21 @@ An app on another site never holds your keys. It has a key of its own, and works
    you are new, create your identity there. You approve, and the app learns your agent id, nothing
    more: it may do nothing without asking you yet. An app may skip this step; its first request then
    connects it.
-1. **The first time it uses a contract code** (when it creates or joins a contract, for example), it
-   opens your node's **approval page**. You see what it asks (and the code, if you want), and choose what it may
-   do without asking you:
-   - **read these contracts:** on by default;
-   - **call these functions:** all on by default; untick the ones you want it to ask you about
-     each time. Your node signs the ticked calls for you.
-
-   You approve with your passkey, once. When the app asks you to join a contract, it sends the
-   contract's source: you read it, and approve the join and these permissions together.
-2. **From then on**, it reads and makes the calls you ticked without asking you. Creating or joining
-   another contract of the same source needs only your approval of the deploy or the join itself.
-3. **For anything else**, a transfer for example, it opens the approval page again, and you sign that
-   transaction with your passkey.
+1. **Trusting the app.** An app usually asks you once to trust it, with the contract code it uses
+   ("Trust wishes.example.com?"). By default it may then, without asking you: read your contracts
+   of that code, call their functions, create new ones, join others and leave them. The app may ask
+   to be asked each time for some functions, a payment or a vote for example; the page says which.
+   It may also ask to make your copies public, or private again (a profile, so others see your
+   name). Everything
+   is under **More details**, to review or change before you approve. You approve with your
+   passkey, once.
+2. **A contract code the app did not ask about**: the first time it creates or joins such a
+   contract, it opens the approval page, and you approve that and what the app may do with that
+   code, together, with the same defaults. When the app asks you to join a contract, it sends the
+   contract's source: you can read it.
+3. **From then on**, it does what you allowed without asking you: your node signs for you.
+   **For anything else**, a function the app asked to be asked about for example, it opens the
+   approval page again, and you sign that transaction with your passkey.
 4. **On another computer**, the app's first request that needs your node opens the approval page
    (sign in there if that browser does not know you yet). Approving it also connects that browser,
    with the permissions you already gave the app: nothing to choose again.
@@ -224,10 +226,10 @@ In a source, a function signature must mean one function: two contracts may both
 but not with different outputs; the compiler on the node refuses such a source. Name the functions
 apart (for example `memberCount` and `accountCount`) if they differ.
 
-### Who may join, and who may remove
+### Who may join
 
 The root contract can decide the agreement's membership by defining these functions. ibc calls them
-when a join or a removal is ordered:
+when a join is ordered:
 
 ```solidity
 /// Called as the joining agent. Return true to let it join.
@@ -235,9 +237,6 @@ function approve_partner(address partner) external view returns (bool);
 
 /// Called as an agent joining as a guest. Return true to let it in.
 function approve_guest(address guest) external view returns (bool);
-
-/// Called as the member who asks to remove another. Return true to remove it.
-function approve_removal(address member) external view returns (bool);
 ```
 
 Each must take an address and return `bool`; `true` approves, and `false` or a revert refuses. The
@@ -245,11 +244,11 @@ node records at deploy which of them the contract defines.
 
 - **Without `approve_partner`**, every join is approved.
 - **Without `approve_guest`**, no one may join as a guest.
-- **Without `approve_removal`**, members cannot remove each other. Any member can always leave on
-  its own.
+- Any member can always leave, and no one removes another: as no one adds another, no one
+  removes another.
 
 [`testdata/Club.sol`](../testdata/Club.sol) is an example: the owner invites agents with
-`invite(address)`, only invited agents may join, and only the owner may remove others.
+`invite(address)`, and only invited agents may join.
 
 ### Tips
 
@@ -548,7 +547,6 @@ processed right after. To leave:
 
 ```sh
 ibc leave "$C"                    # bob leaves
-ibc leave "$C" 0x…                # ask to remove another member (needs approve_removal)
 ```
 
 Keep in mind:
@@ -705,7 +703,7 @@ keep-alives.
 | `{"message": "no host answered: …"}` | You are a guest, and none of the contract's hosts' nodes answered |
 | `{"message": "agent 0x… has no public contract 0x…"}` | A public read of a copy its agent has not made public (or a wrong agent or contract id) |
 | `{"message": "too many public reads: slow down"}` | Public reads are limited per client address (HTTP 429) |
-| `{"message": "0x… is not a guest of this contract"}` | You were a guest and were removed: leave the contract on your node |
+| `{"message": "0x… is not a guest of this contract"}` | You are no longer a guest of this contract (you left it from another client): leave it on your node too |
 | `{"message": "this call needs a signed query"}` | Reads, `get_contract(s)` and the event stream are signed: see the [API reference](api.md#queries) |
 | `{"message": "query expired, or its time is wrong: check the clock"}` | Sign the query just before you send it; the node accepts it for 60 seconds |
 | `{"message": "query already used"}` | Every query is accepted once: sign a new one for each call |

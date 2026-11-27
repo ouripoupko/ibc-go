@@ -213,8 +213,9 @@ source.
 - Contracts are EVM bytecode, called with calldata, not Python classes called by method name.
 - A failed call rolls back completely. In Python, writes made before an exception stayed.
 - A read runs on a copy of the state. In Python, a read could change state.
-- Membership is decided by the root contract's own `approve_partner(address)`, `approve_guest(address)`
-  and `approve_removal(address)` functions, if it defines them (the deploy lists them).
+- Membership is decided by the root contract's own `approve_partner(address)` and
+  `approve_guest(address)` functions, if it defines them (the deploy lists them). A member always
+  may leave, and no one removes another.
 
 ## Development
 

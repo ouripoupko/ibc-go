@@ -7,31 +7,30 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="approve-page">
   <header class="top">
     <h1><a href="./" target="_blank">ibc</a></h1>
     <div class="who" id="who"></div>
   </header>
   <main>
-    <section class="card">
+    <section class="card approve">
+      <p class="site hidden" id="site"></p>
       <h2 id="title">Waiting for the app…</h2>
-      <p id="what"></p>
+      <p class="lead" id="what"></p>
+      <ul class="summary hidden" id="summary"></ul>
       <dl class="details hidden" id="details"></dl>
       <p class="hidden" id="code-toggle"><button type="button" class="link" id="show-code">Show the code</button></p>
       <div class="hidden" id="code"></div>
-
-      <div class="hidden" id="permissions">
-        <h3 style="font-size: 15px; margin: 18px 0 4px">What may this app do without asking you?</h3>
-        <label class="check"><input type="checkbox" id="perm-read" checked> Read these contracts</label>
-        <p class="hint" id="perm-writes-hint">Call these functions (your node signs them for you):</p>
-        <div id="perm-writes"></div>
-        <p class="hint">Everything else, it asks you here, each time.</p>
-      </div>
 
       <div class="hidden" id="public-box">
         <label class="check"><input type="checkbox" id="public"> Anyone may read this contract, without signing in</label>
         <p class="hint">Your copy of it, on your node. Its code decides what an unknown reader sees.</p>
       </div>
+
+      <details class="more hidden" id="more">
+        <summary id="more-title">More details</summary>
+        <div id="sources"></div>
+      </details>
 
       <div class="hidden" id="sign-in-box">
         <p>Sign in with your passkey to continue.</p>
@@ -49,10 +48,11 @@
         <button id="renew">Register again</button>
       </div>
 
-      <div class="row hidden" id="buttons" style="margin-top: 16px">
+      <div class="actions hidden" id="buttons">
         <button id="approve">Approve</button>
-        <button class="secondary" id="deny">Deny</button>
+        <button class="secondary" id="deny">Not now</button>
       </div>
+      <p class="hint hidden" id="after">You can change this, or disconnect the app, at any time on your node.</p>
       <div class="status" id="status"></div>
     </section>
   </main>

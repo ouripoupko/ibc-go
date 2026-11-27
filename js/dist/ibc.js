@@ -2,9 +2,10 @@
 //
 // An agent has two keys (see docs/keys.md): its root key, on the user's
 // device, which signs everything the user approves; and its node's key,
-// which signs calls silently, only those the user allowed, under the user's
-// grant. Apps get a key of their own, which the node knows from the user's
-// consent: with it they read, and ask the node for silent calls.
+// which signs transactions silently, only those the user allowed, under the
+// user's grants. Apps get a key of their own, which the node knows from the
+// user's consent: with it they read, and ask the node for silent calls,
+// deploys and joins.
 //
 // Two clients:
 //   - Ibc: talks to the node with the agent's keys: the root signs
@@ -20,7 +21,7 @@ import { newP256Key, nonce, now, p256Signer, sign, sourceHashOf, toHex, } from '
  * page says it is ready, with its apiVersion; the client refuses a node of
  * another version.
  */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 export class IbcError extends Error {
     name = 'IbcError';
 }
@@ -482,6 +483,55 @@ export class Ibc {
         const data = await this.encode(item, values);
         return this.#result(await this.submit('POST', 'contract_write', { contract, body: await this.sign('call', contract, at ? { to: at, data } : { data }, describe(item.name ?? method, values)) }));
     }
+    /**
+     * A deploy the node signs silently, if the user lets this app deploy this
+     * source: the node compiles it, and encodes the constructor's arguments.
+     * Resolves with the contract's id once it is live. public: makes the
+     * user's copy public once live, if the user lets this app (otherwise it
+     * needs the user); unset, private.
+     */
+    async deploySilently(input) {
+        const { source, contract = '', name = '', protocol = '' } = input;
+        const body = await this.query('deploy_contract', {
+            body: { source, contract, name, constructor: ctorOf(input), protocol, ...(typeof input.public === 'boolean' ? { public: input.public } : {}) },
+        });
+        const event = await this.submit('PUT', 'deploy_contract', { body });
+        if (event.reply !== true)
+            throw new IbcError(`deploy failed: ${String(event.reply)}`);
+        return event.contract;
+    }
+    /**
+     * A join the node signs silently, if the user lets this app join contracts
+     * of this source: sourceHash is the hash of the source the app expects the
+     * contract to be of (sourceHashOf); the members refuse the join if it is
+     * another. Resolves with the join's id; the outcome arrives later, as a
+     * join_contract event for it (onEvent). null: the agent has the contract.
+     * public: as for deploySilently.
+     */
+    async joinSilently(contract, memberUrl, memberAgent, { sourceHash, guest = false, profile = '', public: isPublic }) {
+        const body = await this.query('join_contract', {
+            contract,
+            body: { sourceHash, partner: { address: memberUrl, agent: memberAgent }, guest, profile, ...(typeof isPublic === 'boolean' ? { public: isPublic } : {}) },
+        });
+        await this.connect(); // so the outcome is heard
+        return this.request('PUT', 'join_contract', { contract, body });
+    }
+    /**
+     * A leave the node signs silently, if the user lets this app leave
+     * contracts of this source. Resolves with the decision.
+     */
+    async leaveSilently(contract) {
+        const body = await this.query('leave_contract', { contract, body: {} });
+        return this.#result(await this.submit('PUT', 'leave_contract', { contract, body }));
+    }
+    /**
+     * Makes the agent's copy of a contract public, or private again, if the
+     * user lets this app do it for this source. Resolves with the new setting.
+     */
+    async setPublicSilently(contract, isPublic) {
+        const body = await this.query('set_public', { contract, body: { public: isPublic } });
+        return this.request('PUT', 'set_public', { contract, body });
+    }
     /** A call the node signs silently, if the user allowed this app this function. */
     async writeSilently(contract, method, values = {}, { at } = {}) {
         const body = await this.query('contract_write', { contract, body: { method, values, ...(at ? { to: at } : {}) } });
@@ -512,9 +562,9 @@ export class Ibc {
     async apps() {
         return this.request('GET', 'get_apps', { auth: await this.query('get_apps') });
     }
-    /** Records a consent (and grant) the root signed. */
-    registerApp(consent, grant = null) {
-        return this.request('PUT', 'register_app', { body: grant ? { consent, grant } : { consent } });
+    /** Records a consent the root signed, with the grants it needs (grantsOf), signed with it. */
+    registerApp(consent, grants = []) {
+        return this.request('PUT', 'register_app', { body: { consent, grants } });
     }
     /** Records a device the root signed: a browser of an app (a new one, or another of one approved before). */
     registerDevice(device) {
@@ -560,9 +610,9 @@ export class Ibc {
         await this.connect(); // so the outcome is heard
         return this.request('PUT', 'join_contract', { body: { ...stx, partner: { address: memberUrl, agent: memberAgent } } });
     }
-    /** Leaves a contract, or asks to remove another member. Resolves with the decision. */
-    async leave(contract, member = this.agent) {
-        const event = await this.submit('PUT', 'leave_contract', { body: await this.sign('leave', contract, { member }) });
+    /** Leaves a contract (no one removes another). Resolves with the decision. */
+    async leave(contract) {
+        const event = await this.submit('PUT', 'leave_contract', { body: await this.sign('leave', contract, {}) });
         return event.reply;
     }
     /** Closes the event stream. */
@@ -646,9 +696,9 @@ async function appStore(op, value) {
  * user first approves the app.
  *
  *   const app = await IbcApp.open('https://node.example');
- *   const agent = await app.connect();                   // on a click: the user approves
- *   const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });
- *   await app.write(chat, 'post', { text: 'hi' });       // silent, if the user allowed it
+ *   await app.trust([{ source }]);                       // on a click: the user approves, once
+ *   const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });   // silent
+ *   await app.write(chat, 'post', { text: 'hi' });       // silent
  */
 export class IbcApp {
     node;
@@ -699,43 +749,119 @@ export class IbcApp {
         return agent;
     }
     /**
-     * Deploys a contract from Solidity source: the user's node compiles it, and
-     * the user approves on the node's page, choosing the app's permissions the
-     * first time this code is used. Resolves with the contract's id.
-     * public: true proposes to let anyone read the user's copy (public_read);
-     * the user decides, and it is off unless proposed.
+     * Asks the user, once, to trust the app with these contract sources: one
+     * approval on the node's page. Then the app reads, calls the functions it
+     * did not exclude, deploys the sources and joins their contracts, without
+     * asking again. The page shows the details for the user to review or
+     * change. Call it from a click handler.
+     */
+    async trust(sources) {
+        return this.#approve({ type: 'trust', sources });
+    }
+    /**
+     * Deploys a contract from Solidity source: silently if the user trusts the
+     * app with this source, and otherwise on the node's page, where the user
+     * approves the deploy and the app's permissions for the source (public and
+     * exclude, as for trust). The user's node compiles it. Resolves with the
+     * contract's id.
      */
     async deploy(input) {
         const { source, contract = '', name, protocol } = input;
+        if (this.ibc) {
+            try {
+                return await this.ibc.deploySilently({
+                    source, contract, name, constructor: ctorOf(input), protocol, ...(input.public === true ? { public: true } : {}),
+                });
+            }
+            catch (err) {
+                if (!needsApproval(err))
+                    throw err;
+            }
+        }
         return (await this.#approve({
             type: 'deploy', source, contract, name, constructor: ctorOf(input), protocol, public: input.public === true,
+            ...(input.exclude ? { exclude: input.exclude } : {}),
         })).contract;
     }
     /**
      * Asks the user for permissions on an existing contract (one the agent
-     * joined); with { public }, proposes to let anyone read it, or to stop it.
+     * joined); with { public }, proposes to let anyone read it, or to stop it;
+     * exclude, as for trust.
      */
     async permit(contract, options = {}) {
-        return this.#approve({ type: 'permit', contract, ...(typeof options.public === 'boolean' ? { public: options.public } : {}) });
+        return this.#approve({
+            type: 'permit', contract, ...(typeof options.public === 'boolean' ? { public: options.public } : {}),
+            ...(options.exclude ? { exclude: options.exclude } : {}),
+        });
     }
     /**
-     * Asks the user to join a contract, through a member's node; as a guest
-     * with { guest: true }. source is the contract's Solidity source (its files), which the
-     * user reads on the approval page and signs for, with the app's permissions
-     * and, with public: true, a proposal to let anyone read the user's copy (not
-     * for a guest, who keeps none): one approval. Resolves with the join's id
-     * once it is sent; the outcome arrives later, as a join_contract event for
-     * that id (onEvent), with reply true or false, and the user's node's check
-     * of the source (source_check, reason). contractName names the contract
-     * in the source ("Name" or "path:Name"), for the page to show its
-     * functions; it may be left out if the source has only one deployable
-     * contract.
+     * Joins a contract, through a member's node; as a guest with { guest: true }.
+     * source is the contract's Solidity source (its files), as the app expects
+     * it. If the user trusts the app with this source, the node joins silently,
+     * naming only the source's hash, and the members refuse the join if the
+     * contract is of another source. Otherwise the user reads the source on the
+     * node's page and signs the join, with the app's permissions for the source
+     * (public and exclude, as for trust; a guest keeps no copy to make public):
+     * one approval. Resolves with the join's id once it is sent; the outcome
+     * arrives later, as a join_contract event for that id (onEvent), with reply
+     * true or false, and the user's node's check of the source (source_check,
+     * reason). contractName names the contract in the source ("Name" or
+     * "path:Name"), for the page to show its functions; it may be left out if
+     * the source has only one deployable contract.
      */
-    async join(contract, memberNode, memberAgent, { source, contractName, guest = false, public: isPublic = false }) {
+    async join(contract, memberNode, memberAgent, { source, contractName, guest = false, public: isPublic = false, exclude }) {
+        if (this.ibc) {
+            try {
+                const id = await this.ibc.joinSilently(contract, memberNode, memberAgent, { sourceHash: sourceHashOf(source), guest, ...(isPublic ? { public: true } : {}) });
+                if (id === null)
+                    throw new IbcError('you are in this contract already');
+                return id;
+            }
+            catch (err) {
+                if (!needsApproval(err))
+                    throw err;
+            }
+        }
         return (await this.#approve({
             type: 'join', contract, source, memberNode, memberAgent, guest, public: isPublic,
-            ...(contractName ? { contractName } : {}),
+            ...(contractName ? { contractName } : {}), ...(exclude ? { exclude } : {}),
         })).request;
+    }
+    /**
+     * Leaves a contract: silently if the user trusts the app with this
+     * source, and otherwise on the node's page. Resolves with the decision.
+     */
+    async leave(contract) {
+        if (this.ibc) {
+            try {
+                return await this.ibc.leaveSilently(contract);
+            }
+            catch (err) {
+                if (!needsApproval(err))
+                    throw err;
+            }
+        }
+        const { reply, error } = await this.#approve({ type: 'leave', contract });
+        if (typeof error === 'string' && error)
+            throw new IbcError(error);
+        return reply;
+    }
+    /**
+     * Makes the user's copy of a contract public, or private again: silently
+     * if the user trusts the app with this, and otherwise on the node's page.
+     * Resolves with the new setting.
+     */
+    async setPublic(contract, isPublic) {
+        if (this.ibc) {
+            try {
+                return await this.ibc.setPublicSilently(contract, isPublic);
+            }
+            catch (err) {
+                if (!needsApproval(err))
+                    throw err;
+            }
+        }
+        return (await this.permit(contract, { public: isPublic })).public === isPublic;
     }
     /**
      * Reads silently if the user allowed it, and otherwise asks the user. at:

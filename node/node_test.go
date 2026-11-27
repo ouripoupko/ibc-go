@@ -226,21 +226,19 @@ func newUser(t *testing.T) *user {
 // silently, with the grant for n signed by u's root.
 func (u *user) connectApp(t *testing.T, n *testNode, appKey *ecdsa.PrivateKey, codeHash ethcommon.Hash, read bool, functions ...string) any {
 	t.Helper()
-	consent, err := identity.SignConsent(identity.Consent{Agent: u.addr, App: "https://app.example",
-		AppKey: identity.PublicKey(appKey), SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()}, u.root)
+	return u.permit(t, n, identity.Consent{Agent: u.addr, App: "https://app.example", AppKey: identity.PublicKey(appKey),
+		SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()})
+}
+
+// permit records u's consent on n, with the grants it needs for n, signed by
+// u's root with one signature.
+func (u *user) permit(t *testing.T, n *testNode, c identity.Consent) any {
+	t.Helper()
+	consent, grants, err := identity.SignPermission(c, ethcommon.HexToAddress(n.NodeKey()), u.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := map[string]any{"consent": consent}
-	if len(functions) > 0 {
-		grant, err := identity.CertifyGrant(identity.Grant{Agent: u.addr, NodeKey: ethcommon.HexToAddress(n.NodeKey()),
-			SourceHash: codeHash, Functions: functions, Nonce: identity.NewNonce()}, u.root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body["grant"] = grant
-	}
-	return call(t, n.URL, "PUT", u.id, "register_app", "", "", body)
+	return call(t, n.URL, "PUT", u.id, "register_app", "", "", map[string]any{"consent": consent, "grants": grants})
 }
 
 // register registers the user's agent on n, authorizing n's key.
@@ -775,7 +773,7 @@ func TestApps(t *testing.T) {
 	// execution (the call is recorded, and changes nothing).
 	otherCode := identity.SourceHash(identity.Sources{"Other.sol": "another source"})
 	wrong, _ := identity.CertifyGrant(identity.Grant{Agent: alice.addr, NodeKey: identity.Address(a.nodeKey),
-		SourceHash: otherCode, Functions: []string{"setValue(uint256)"}, Nonce: "n"}, alice.root)
+		SourceHash: otherCode, Kind: identity.KindCall, Function: "setValue(uint256)", Nonce: "n"}, alice.root)
 	stx, _ := identity.SignTx(identity.Transaction{Contract: cid, Kind: identity.KindCall, Agent: alice.addr, Nonce: "w",
 		Body: `{"data":"` + calldata(t, "Registry", "setValue", map[string]any{"value": 99}) + `"}`}, identity.Secp256k1Signer{Key: a.nodeKey, Cert: wrong})
 	wid := call(t, a.URL, "POST", alice.id, "contract_write", cid, "setValue", stx)
@@ -842,12 +840,10 @@ func TestApps(t *testing.T) {
 
 	// A grant must name this node; the root key alone registers.
 	other, _ := identity.NewP256Key()
-	consent, _ := identity.SignConsent(identity.Consent{Agent: alice.addr, App: "https://x", AppKey: identity.PublicKey(other),
-		SourceHash: codeHash, Functions: []string{"setValue(uint256)"}, Nonce: "n"}, alice.root)
-	grant, _ := identity.CertifyGrant(identity.Grant{Agent: alice.addr, NodeKey: ethcommon.HexToAddress(b.NodeKey()),
-		SourceHash: codeHash, Functions: []string{"setValue(uint256)"}, Nonce: "n"}, alice.root)
+	consent, grants, _ := identity.SignPermission(identity.Consent{Agent: alice.addr, App: "https://x", AppKey: identity.PublicKey(other),
+		SourceHash: codeHash, Functions: []string{"setValue(uint256)"}, Nonce: "n"}, ethcommon.HexToAddress(b.NodeKey()), alice.root)
 	refused("a grant for another node", call(t, a.URL, "PUT", alice.id, "register_app", "", "",
-		map[string]any{"consent": consent, "grant": grant}), "names another node")
+		map[string]any{"consent": consent, "grants": grants}), "another agent, node or source")
 	byApp, _ := identity.SignConsent(consent.Consent, identity.P256Signer{Key: other})
 	refused("a consent the app signed itself", call(t, a.URL, "PUT", alice.id, "register_app", "", "",
 		map[string]any{"consent": byApp}), "signature")
@@ -1016,5 +1012,172 @@ func TestWebInterface(t *testing.T) {
 	// A node without a data folder (in memory) reports no storage.
 	if info := call(t, a.URL, "GET", "", "node_info", "", "", nil).(map[string]any); info["nodeKey"] != a.NodeKey() || info["storage"] != nil {
 		t.Errorf("node_info = %v", info)
+	}
+}
+
+// An app the user trusts with a source: the user's node joins contracts of
+// it silently, under the user's grant for joins, and makes the user's copy
+// public when the app asks and the consent lets it. The members check the
+// grant, and refuse a join of another source. The app then makes the copy
+// private again, and leaves, under the grant for leaves.
+func TestSilentJoin(t *testing.T) {
+	a, b := startNode(t, Config{}), startNode(t, Config{})
+	alice, bob := newUser(t), newUser(t)
+	ea, eb := openStream(t, a.URL, alice, ""), openStream(t, b.URL, bob, "")
+	alice.register(t, a, ea)
+	bob.register(t, b, eb)
+	cid := alice.deploy(t, a, ea, "Registry", "", map[string]any{"initialName": "silent", "start": 0})
+	codeHash := identity.SourceHash(readSource(t, "Registry"))
+	app, _ := identity.NewP256Key()
+	join := func(source ethcommon.Hash, public bool) any {
+		q := bob.queryWith(t, identity.P256Signer{Key: app}, "join_contract", bob.id, cid, map[string]any{
+			"sourceHash": source.Hex(), "partner": map[string]any{"address": a.URL, "agent": alice.id}, "public": public})
+		return call(t, b.URL, "PUT", bob.id, "join_contract", cid, "", q)
+	}
+	setPublic := func(public bool) any {
+		q := bob.queryWith(t, identity.P256Signer{Key: app}, "set_public", bob.id, cid, map[string]any{"public": public})
+		return call(t, b.URL, "PUT", bob.id, "set_public", cid, "", q)
+	}
+	leave := func() any {
+		q := bob.queryWith(t, identity.P256Signer{Key: app}, "leave_contract", bob.id, cid, map[string]any{})
+		return call(t, b.URL, "PUT", bob.id, "leave_contract", cid, "", q)
+	}
+	refused := func(what string, got any, want string) {
+		t.Helper()
+		if !strings.Contains(fmt.Sprint(got), want) {
+			t.Fatalf("%s: got %v, want an error with %q", what, got, want)
+		}
+	}
+	consent := func(source ethcommon.Hash, joins, public bool) identity.Consent {
+		return identity.Consent{Agent: bob.addr, App: "https://app.example", AppKey: identity.PublicKey(app),
+			SourceHash: source, Read: true, Join: joins, Public: public, Nonce: identity.NewNonce()}
+	}
+	isPublic := func() any {
+		summary, _ := bob.get(t, b, "get_contract", cid).(map[string]any)
+		return summary["public"]
+	}
+
+	refused("an app bob did not connect", join(codeHash, false), "nor an app it connected")
+	if got := bob.permit(t, b, consent(codeHash, false, false)); got != true {
+		t.Fatalf("permit = %v", got)
+	}
+	refused("joins not allowed", join(codeHash, false), "needs your approval")
+
+	// Trusted with another source: the node signs, and the members refuse it.
+	other := identity.SourceHash(identity.Sources{"Other.sol": "another source"})
+	if got := bob.permit(t, b, consent(other, true, false)); got != true {
+		t.Fatalf("permit another source = %v", got)
+	}
+	if _, ok := join(other, false).(string); !ok {
+		t.Fatal("the node did not send the join of another source")
+	}
+	if ev := eb.waitAction(t, "join_contract"); ev["reply"] != false {
+		t.Fatalf("join of another source = %v", ev)
+	}
+
+	if got := bob.permit(t, b, consent(codeHash, true, false)); got != true {
+		t.Fatalf("permit joins = %v", got)
+	}
+	refused("a public copy, not allowed", join(codeHash, true), "making your copy public needs your approval")
+	if got := bob.permit(t, b, consent(codeHash, true, true)); got != true {
+		t.Fatalf("permit joins and public = %v", got)
+	}
+	if _, ok := join(codeHash, true).(string); !ok {
+		t.Fatal("the node did not send the join")
+	}
+	if ev := eb.waitAction(t, "join_contract"); ev["reply"] != true {
+		t.Fatalf("silent join = %v", ev)
+	}
+	if got := isPublic(); got != true {
+		t.Fatalf("bob's copy is not public: %v", got)
+	}
+
+	// Private again, and public again: the consent's public lets the app.
+	if got := setPublic(false); got != false || isPublic() != false {
+		t.Fatalf("set_public false = %v, public %v", got, isPublic())
+	}
+	if got := setPublic(true); got != true || isPublic() != true {
+		t.Fatalf("set_public true = %v, public %v", got, isPublic())
+	}
+
+	// Leaving needs the grant for leaves.
+	refused("leaves not allowed", leave(), "leaving this contract needs your approval")
+	c := consent(codeHash, true, false)
+	c.Leave = true
+	if got := bob.permit(t, b, c); got != true {
+		t.Fatalf("permit leaves = %v", got)
+	}
+	refused("set_public not allowed", setPublic(false), "making your copy private needs your approval")
+	// A leave signed under a grant for other code: the members refuse it.
+	wrong, _ := identity.CertifyGrant(identity.Grant{Agent: bob.addr, NodeKey: identity.Address(b.nodeKey),
+		SourceHash: other, Kind: identity.KindLeave, Nonce: "n"}, bob.root)
+	stx, _ := identity.SignTx(identity.Transaction{Contract: cid, Kind: identity.KindLeave, Agent: bob.addr, Nonce: "w",
+		Body: `{"member":"` + bob.id + `"}`}, identity.Secp256k1Signer{Key: b.nodeKey, Cert: wrong})
+	wid := call(t, b.URL, "PUT", bob.id, "leave_contract", cid, "", stx)
+	if ev := eb.waitFor(t, fmt.Sprint(wid)); ev["reply"] != false {
+		t.Fatalf("leave under a grant for other code = %v", ev)
+	}
+	id, ok := leave().(string)
+	if !ok {
+		t.Fatal("the node did not send the leave")
+	}
+	if ev := eb.waitFor(t, id); ev["reply"] != true {
+		t.Fatalf("silent leave = %v", ev)
+	}
+}
+
+// An app the user trusts with a source deploys it silently: the user's node
+// compiles it, signs the deploy under the user's grant for deploys, and makes
+// the copy public, as the app asks and the consent lets it. It needs a Solidity compiler: set
+// IBC_SOLC (as for package compiler's tests).
+func TestSilentDeploy(t *testing.T) {
+	solc := os.Getenv("IBC_SOLC")
+	if solc == "" {
+		t.Skip("no Solidity compiler: set IBC_SOLC")
+	}
+	a := startNode(t, Config{Solc: strings.Fields(solc)})
+	alice := newUser(t)
+	ea := openStream(t, a.URL, alice, "")
+	alice.register(t, a, ea)
+	source := readSource(t, "Registry")
+	app, _ := identity.NewP256Key()
+	deploy := func() any {
+		q := alice.queryWith(t, identity.P256Signer{Key: app}, "deploy_contract", alice.id, "", map[string]any{
+			"source": source, "name": "silent", "constructor": map[string]any{"initialName": "silent", "start": 3},
+			"public": true})
+		return call(t, a.URL, "PUT", alice.id, "deploy_contract", "", "", q)
+	}
+	c := identity.Consent{Agent: alice.addr, App: "https://app.example", AppKey: identity.PublicKey(app),
+		SourceHash: identity.SourceHash(source), Read: true, Nonce: identity.NewNonce()}
+	if got := alice.permit(t, a, c); got != true {
+		t.Fatalf("permit = %v", got)
+	}
+	if got := deploy(); !strings.Contains(fmt.Sprint(got), "needs your approval") {
+		t.Fatalf("deploy without the permission: %v", got)
+	}
+	c.Deploy, c.Public, c.Nonce = true, true, identity.NewNonce()
+	if got := alice.permit(t, a, c); got != true {
+		t.Fatalf("permit deploys = %v", got)
+	}
+	cid, ok := deploy().(string)
+	if !ok {
+		t.Fatal("the node did not deploy")
+	}
+	if ev := ea.waitFor(t, cid); ev["reply"] != true {
+		t.Fatalf("silent deploy = %v", ev)
+	}
+	if info := alice.read(t, a, cid, "info", nil).([]any); info[0] != "silent" || info[1] != json.Number("3") {
+		t.Fatalf("info = %v: the constructor's arguments", info)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		summary, _ := alice.get(t, a, "get_contract", cid).(map[string]any)
+		if summary["public"] == true {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the deployed copy is not public")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ const (
 // APIVersion is the version of the node's API: its HTTP calls and its
 // approval page's messages. The JavaScript client (js/src/ibc.ts,
 // API_VERSION) refuses a node of another version.
-const APIVersion = 1
+const APIVersion = 2
 
 // maxBody bounds a request body.
 const maxBody = 16 << 20
@@ -64,7 +63,7 @@ type Dispatcher struct {
 	navigator *execution.Navigator
 	consensus consensus.Protocol
 	broker    *Broker
-	key       *ecdsa.PrivateKey // the node's key: signs calls silently, under grants
+	key       *ecdsa.PrivateKey // the node's key: signs transactions silently, under grants
 	nodeKey   ethcommon.Address
 	storage   func() (int64, bool)
 	compiler  *compiler.Toolchain
@@ -79,7 +78,7 @@ type Dispatcher struct {
 // Options are a Dispatcher's dependencies besides the node's parts.
 type Options struct {
 	// NodeKey is the node's key, which agents authorize when they register,
-	// and with which the node signs calls silently, under their grants.
+	// and with which the node signs transactions silently, under their grants.
 	NodeKey *ecdsa.PrivateKey
 	// Storage reports the size of the node's data folder, if it has one.
 	Storage func() (int64, bool)
@@ -245,6 +244,12 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 		return d.registerAgent(record, body)
 
 	case route{http.MethodPut, execution.ActionDeployContract}:
+		if sq, err := parseQuery(body); err != nil || sq != nil {
+			if err != nil {
+				return nil, err
+			}
+			return d.silentDeploy(ctx, record, sq)
+		}
 		return d.submit(record, body, identity.KindDeploy)
 
 	case route{http.MethodPost, execution.ActionWrite}:
@@ -257,6 +262,12 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 		return d.submit(record, body, identity.KindCall)
 
 	case route{http.MethodPut, actionSetPublic}:
+		if sq, err := parseQuery(body); err != nil || sq != nil {
+			if err != nil {
+				return nil, err
+			}
+			return d.silentSetPublic(record, sq)
+		}
 		return d.setPublic(record, body)
 
 	case route{http.MethodGet, actionPublicRead}:
@@ -329,12 +340,24 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 		return map[string]any{"data": hexutil.Encode(data)}, nil
 
 	case route{http.MethodPut, actionLeaveContract}:
+		if sq, err := parseQuery(body); err != nil || sq != nil {
+			if err != nil {
+				return nil, err
+			}
+			return d.silentLeave(record, sq)
+		}
 		return d.submit(record, body, identity.KindLeave)
 
 	case route{http.MethodPut, actionRotateKey}:
 		return d.submit(record, body, identity.KindRotateKey)
 
 	case route{http.MethodPut, actionJoinContract}:
+		if sq, err := parseQuery(body); err != nil || sq != nil {
+			if err != nil {
+				return nil, err
+			}
+			return d.silentJoin(ctx, record, sq)
+		}
 		var req struct {
 			identity.SignedTx
 			Partner struct {
@@ -459,54 +482,14 @@ func (d *Dispatcher) readQuery(record *execution.Record, body []byte) (call, err
 	return cl, nil
 }
 
-// silentWrite serves a call an app asks the node to sign without the user:
-// if the user's consent lets the app have this function called silently, the
-// node signs the call with its key, under the user's grant, and sends it to
-// consensus. Otherwise the app must send the user to the node's page.
-func (d *Dispatcher) silentWrite(record execution.Record, sq *identity.SignedQuery) (any, error) {
-	c, err := d.authorize(sq, execution.ActionWrite, record.Agent, record.Contract)
-	if err != nil {
-		return nil, err
-	}
-	if c.app == nil {
-		return nil, errors.New("the root key signs its own transactions: send a signed transaction")
-	}
-	cl, err := d.callOf(sq, c.agent, record.Contract, record.Method)
-	if err != nil {
-		return nil, err
-	}
-	if cl.fn == nil {
-		return nil, fmt.Errorf("calling function %s %w", hexutil.Encode(cl.data[:4]), errNeedsApproval)
-	}
-	hash, err := d.sourceHash(c.agent, record.Contract)
-	if err != nil {
-		return nil, err
-	}
-	p := c.app.permission(hash)
-	if p.Grant == nil || !p.Grant.Grant.Allows(cl.data) || !slices.Contains(p.Functions, cl.fn.Sig) {
-		return nil, fmt.Errorf("calling %s %w", cl.fn.Sig, errNeedsApproval)
-	}
-	raw, err := json.Marshal(identity.CallBody{To: cl.to, Data: cl.data})
-	if err != nil {
-		return nil, err
-	}
-	stx, err := identity.SignTx(identity.Transaction{Contract: record.Contract, Kind: identity.KindCall,
-		Agent: ethcommon.HexToAddress(c.agent), Nonce: sq.Query.Nonce, Body: string(raw)},
-		identity.Secp256k1Signer{Key: d.key, Cert: p.Grant})
-	if err != nil {
-		return nil, err
-	}
-	return d.consensus.SubmitTx(record.Agent, stx)
-}
-
 // registerApp records what the agent lets an app do: a consent signed by the
-// agent's root key, with the grant for the node if it names functions; or a
-// device: another browser of an app the agent approved, with the same
-// permissions.
+// agent's root key, with the grants for what it lets the node sign (one for
+// each function it names, one for deploys, one for joins); or a device:
+// another browser of an app the agent approved, with the same permissions.
 func (d *Dispatcher) registerApp(record execution.Record, body []byte) (any, error) {
 	var req struct {
 		Consent *identity.SignedConsent `json:"consent"`
-		Grant   *identity.Certificate   `json:"grant"`
+		Grants  []*identity.Certificate `json:"grants"`
 		Device  *identity.SignedDevice  `json:"device"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -539,28 +522,58 @@ func (d *Dispatcher) registerApp(record execution.Record, body []byte) (any, err
 	if registered, err := d.navigator.AgentExists(record.Agent); err != nil || !registered {
 		return nil, fmt.Errorf("agent %s is not registered here", record.Agent)
 	}
-	if c.SourceHash == (ethcommon.Hash{}) && len(c.Functions) > 0 {
-		return nil, errors.New("a consent for every contract only lets the app read")
+	grants, err := d.consentGrants(c, req.Grants)
+	if err != nil {
+		return nil, fmt.Errorf("register_app: %w", err)
 	}
-	if len(c.Functions) > 0 {
-		g := req.Grant
-		if g == nil {
-			return nil, errors.New("register_app: functions to call silently need the grant for this node")
-		}
-		if err := identity.VerifyGrant(g); err != nil {
-			return nil, fmt.Errorf("register_app: %w", err)
-		}
-		if g.Grant.Agent != c.Agent || g.Grant.NodeKey != d.nodeKey || g.Grant.SourceHash != c.SourceHash ||
-			!sameFunctions(g.Grant.Functions, c.Functions) {
-			return nil, errors.New("register_app: the grant does not match the consent, or names another node")
-		}
-	} else {
-		req.Grant = nil
-	}
-	if err := d.apps.consent(c, req.Grant); err != nil {
+	if err := d.apps.consent(c, grants); err != nil {
 		return nil, err
 	}
 	return true, nil
+}
+
+// consentGrants checks that the grants are exactly those the consent needs,
+// for this node, and returns them by grantKey.
+func (d *Dispatcher) consentGrants(c identity.Consent, certs []*identity.Certificate) (map[string]*identity.Certificate, error) {
+	need := map[string]bool{}
+	for _, f := range c.Functions {
+		need[f] = true
+	}
+	if c.Deploy {
+		need[identity.KindDeploy] = true
+	}
+	if c.Join {
+		need[identity.KindJoin] = true
+	}
+	if c.Leave {
+		need[identity.KindLeave] = true
+	}
+	grants := map[string]*identity.Certificate{}
+	for _, g := range certs {
+		if g == nil {
+			return nil, errors.New("a grant is missing")
+		}
+		if err := identity.VerifyGrant(g); err != nil {
+			return nil, err
+		}
+		if g.Grant.Agent != c.Agent || g.Grant.NodeKey != d.nodeKey || g.Grant.SourceHash != c.SourceHash {
+			return nil, errors.New("a grant is for another agent, node or source than the consent")
+		}
+		key := grantKey(g.Grant.Kind, g.Grant.Function)
+		if !need[key] || grants[key] != nil {
+			return nil, fmt.Errorf("a grant for %s that the consent does not ask for", key)
+		}
+		grants[key] = g
+	}
+	for key := range need {
+		if grants[key] == nil {
+			return nil, fmt.Errorf("the consent needs a grant for %s", key)
+		}
+	}
+	if len(grants) == 0 {
+		return nil, nil
+	}
+	return grants, nil
 }
 
 // registerAgent registers an agent from its signed registration: the agent

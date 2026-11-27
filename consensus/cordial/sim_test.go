@@ -499,7 +499,7 @@ func TestMembershipChanges(t *testing.T) {
 		s.check(true)
 		// The first joiner leaves; then a rotate_key.
 		leaver := members[1]
-		s.submit(leaver, leaver, s.tx(leaver, identity.KindLeave, fmt.Sprintf(`{"member":%q}`, leaver.addr.Hex())))
+		s.submit(leaver, leaver, s.tx(leaver, identity.KindLeave, `{}`))
 		s.run(500_000)
 		if leaver.miner.Active() {
 			t.Fatalf("seed %d: leaver still active", seed)

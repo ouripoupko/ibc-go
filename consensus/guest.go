@@ -120,13 +120,6 @@ func (r *Router) guestSubmit(agent ethcommon.Address, contract string, e executi
 	switch stx.Tx.Kind {
 	case identity.KindCall:
 	case identity.KindLeave:
-		body, err := stx.Tx.ParseBody()
-		if err != nil {
-			return "", err
-		}
-		if body.(*identity.LeaveBody).Member != agent {
-			return "", errors.New("a guest only removes itself")
-		}
 	case identity.KindJoin:
 		return "", fmt.Errorf("%s is already a guest of this contract", agent.Hex())
 	default:
