@@ -199,13 +199,14 @@ An app opens `/approve.html` on the user's node in a new window (on a click), an
 with it:
 
 1. The page sends `{type: "ibc-ready", apiVersion: 2}`.
-2. The app sends a request with the API version it speaks (`apiVersion`, which must match) and its
-   key (`appKey`):
+2. The app sends a request with the API version it speaks (`apiVersion`, which must match), its
+   key (`appKey`), and optionally its name (`appName`, at most 64 characters). The page shows the
+   name next to the app's site: the app claims the name, the browser vouches for the site.
 
    | `type` | Fields | The user approves |
    |---|---|---|
    | `connect` | none | Connecting the app: it learns the agent id, with no permissions |
-   | `trust` | `sources`: a list of `{source, contract, public, exclude}` | Trusting the app with these sources: for each, its permissions, with the defaults above; `exclude` lists functions (by name or signature) to ask about each time. One approval |
+   | `trust` | `sources`: a list of `{source, contract, public, exclude}` | Trusting the app with these sources: for each, its permissions, with the defaults above; `exclude` lists functions (by name or signature) to ask about each time. The user may leave a source out; creating, joining and leaving are chosen once for all the sources included. One approval |
    | `deploy` | `source` (files by path), `contract` (`Name` or `path:Name`, optional), `name`, `constructor`, `protocol`, `public`, `exclude` | The deploy, compiled by the node; and the app's permissions for this source, the first time |
    | `permit` | `contract`, `public`, `exclude` | The app's permissions for an existing contract's source |
    | `call` | `contract`, `method` (a function of the source, by name or signature), `values`, `at` (optional: the contract's address in the agreement; default the root contract) | A transaction, signed by the root: the page shows the function and its values, encodes the call, and signs the calldata |
@@ -228,12 +229,23 @@ knows (its data was reset, or the node's own site was disconnected), the page of
 again (one approval), and then shows the request. The node's main page does the same.
 
 **The page's design: one decision, the details folded away.** The page shows the app's site (its
-origin, which the browser vouches for) and the request as a question, in large type ("Trust
-wishes.example.com?"), with a line saying what it means, and two large buttons: approve (or
-**Trust**) and **Not now**. Under the question, a short summary: the contracts, the functions the
-app will still ask about, which copies are public. Everything else is under **More details**: for
-each source, a folded block whose title sums up the choices, and inside, every permission with its
-checkbox, every function, and the code behind a link. Most people approve without opening it; the
+origin, which the browser vouches for) and the request as a question, in large type ("Do you trust
+the application Wishes on https://wishes.example.com?"), with a line saying what it means ("The app
+asks for your permission to modify your personal digital agent on your behalf"), and two large
+buttons: approve (or **Trust**) and **Not now**. For a trust, under the question, only a count:
+"The app asks your permission for 6 actions over 1 contract" (each permission is an action: create,
+join and leave, once for all; reading, each function and public, in each included contract), kept
+up to date as the user changes the details. Everything else is under **More details**, contract
+names included:
+first what the app may do with every contract the user lets it use (create new ones, join them,
+leave them), then for each source a folded block, with a checkbox to include it or leave it out,
+whose title sums up the choices, and inside, reading the user's copies, writing (every function,
+which the node signs), making the copies public, and the code behind a link. A source left out
+gets no consent: the app can neither create nor join its contracts silently. Leaving every source
+out makes everything manual: the approval only connects the app, as `connect` does, and it asks
+the user each time. The node still signs
+each source's creates, joins and leaves under its own consent: the global choices are copied into
+each included source's consent, so that a grant never covers a source the user did not see. Most people approve without opening it; the
 few who check can review and change everything, and warn others. It is built for a phone first.
 If the request comes from a new browser of an app the user approved before, the approval also
 connects that browser (a `Device` message in the same signature). `IbcApp`, in the client package

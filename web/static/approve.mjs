@@ -3,7 +3,10 @@
 //
 // Protocol (see docs/keys.md): this page posts { type: 'ibc-ready', apiVersion }
 // to its opener; the app answers with a request, which always carries the API
-// version it speaks (apiVersion) and its key (appKey, a P-256 public key, hex):
+// version it speaks (apiVersion) and its key (appKey, a P-256 public key, hex),
+// and may carry the app's name (appName, at most 64 characters), which the
+// page shows next to the app's site: the app claims the name, the browser
+// vouches for the site:
 //   { type: 'connect', appKey }            who the user is: connects the app, with no permissions
 //   { type: 'trust', sources, appKey }     trust the app with contract sources, once
 //   { type: 'deploy', source, contract, name, constructor, protocol, public, exclude, appKey }
@@ -17,8 +20,11 @@
 // the user trusts the app to read, to call every function but those it
 // excludes, to deploy the source, and to join and leave its contracts,
 // without asking; public asks to also let it make the user's copies public,
-// or private again. One signature covers it
-// all: a consent for each source, with the grants the node signs under.
+// or private again. The user may leave a source out. Creating, joining and
+// leaving are chosen once, for every source the user includes; reading,
+// writing and public, for each. One signature covers it all: a consent for
+// each included source (with the global choices), and the grants the node
+// signs under.
 // contractName (contract, in a trust) names the contract in a source ("Name"
 // or "path:Name") if it has several. method names a function of the source,
 // by name or signature; at, the address of the contract it runs on (default:
@@ -65,6 +71,7 @@ const optional = (v, check) => v === undefined || check(v);
 function valid(r) {
   const known = ['connect', 'trust', 'deploy', 'permit', 'call', 'read', 'join', 'leave'];
   if (!r || r.apiVersion !== API_VERSION || !known.includes(r.type) || !/^0x04[0-9a-fA-F]{128}$/.test(r.appKey ?? '')) return false;
+  if (!optional(r.appName, (v) => typeof v === 'string' && v.length <= 64)) return false;
   if (r.type === 'connect') return true;
   if (!optional(r.exclude, isStrings) || !optional(r.public, (v) => typeof v === 'boolean')) return false;
   if (r.type === 'trust') {
@@ -277,64 +284,85 @@ function excluded(writes, exclude = []) {
 /** A function's short name, for summaries: "pay" for "pay(address,uint256)". */
 const fnName = (signature) => signature.slice(0, signature.indexOf('('));
 
+/** A checkbox with its label. */
+function box(label, checked) {
+  const input = el('input', { type: 'checkbox', checked });
+  return { input, node: el('label', { class: 'check' }, input, label) };
+}
+
 /**
- * What the app may do without asking, for contracts of one source: a
- * collapsed block whose title sums it up, and inside, every choice, as the
- * app proposes it (everything on, but the functions it excludes and public
- * unless it proposes it) or as the user chose before (current). Returns the
- * block, a reader of the choice, and what it lets the app do in words.
+ * What the app may do without asking for every contract the user lets it
+ * use (each included one): create, join and leave them. The user chooses
+ * these once, not for each contract; the node still signs each under its
+ * contract's consent, so a contract left out is never created or joined.
+ * current: what the user chose for the app before (on for any it never
+ * had). Returns its rows (at the same level as the contracts) and a reader.
  */
-function sourcePanel(compiled, source, { proposePublic = false, exclude = [], current = null, guest = false, onChange = () => {} }) {
+function globalPanel(site, onChange = () => {}) {
+  const before = Object.values(site?.permissions ?? {});
+  const had = (k) => before.length === 0 || before.every((p) => p[k]);
+  const deploy = box('Create new contracts', had('deploy'));
+  const join = box('Join contracts', had('join'));
+  const leave = box('Leave contracts', had('leave'));
+  const nodes = [deploy, join, leave].map((b) => el('div', { class: 'option' }, b.node));
+  const choice = () => ({ deploy: deploy.input.checked, join: join.input.checked, leave: leave.input.checked });
+  for (const b of [deploy, join, leave]) b.input.addEventListener('change', onChange);
+  return { nodes, choice };
+}
+
+/**
+ * What the app may do without asking in contracts of one source: read the
+ * user's copies, write (the node signs the calls it chooses), and make the
+ * copies public, or private again. As the app proposes it (everything on,
+ * but the functions it excludes, and public unless it proposes it) or as the
+ * user chose before (current). optional: a checkbox includes the contract or
+ * leaves it out, for the app may not use it at all. Returns the block, and
+ * readers of the choice.
+ */
+function sourcePanel(compiled, source, { proposePublic = false, exclude = [], current = null, guest = false, optional = false, onChange = () => {} }) {
   const name = contractName(compiled.contract);
   const writes = writeFunctions(compiled.abis);
   const asks = excluded(writes, exclude);
   const notes = Object.fromEntries([...asks].map((sig) => [sig, `${new URL(origin).host} asks you each time`]));
-  const selected = current ? current.functions ?? [] : writes.map((f) => f.signature).filter((sig) => !asks.has(sig));
-  const box = (label, checked) => {
-    const input = el('input', { type: 'checkbox', checked });
-    return { input, node: el('label', { class: 'check' }, input, label) };
-  };
+  const proposed = writes.map((f) => f.signature).filter((sig) => !asks.has(sig));
+  const selected = current ? current.functions ?? [] : proposed;
+  const include = optional ? el('input', { type: 'checkbox', checked: true, 'aria-label': `Let the app use ${name} contracts` }) : null;
   const read = box('Read your copies', current?.read ?? true);
-  const deploy = box(`Create new ${name} contracts`, current?.deploy ?? true);
-  const join = box(`Join ${name} contracts`, current?.join ?? true);
-  const leave = box(`Leave ${name} contracts`, current?.leave ?? true);
+  const write = box('Write: your node signs these calls for you', !current || selected.length > 0);
   const pub = box('Make your copies public (anyone may read them, without signing in), or private again', current?.public ?? proposePublic);
-  const list = functionChecklist(writes, compiled.abis, selected, notes);
-  const choice = () => ({
-    read: read.input.checked, deploy: deploy.input.checked, join: join.input.checked, leave: leave.input.checked,
-    public: !guest && pub.input.checked, functions: list.chosen(),
-  });
-  const asked = () => writes.map((f) => f.signature).filter((sig) => !list.chosen().includes(sig));
+  const list = functionChecklist(writes, compiled.abis, selected.length ? selected : proposed, notes);
+  const fns = el('div', { class: 'under' }, list.node);
+  const included = () => !include || include.checked;
+  const choice = () => ({ read: read.input.checked, public: !guest && pub.input.checked, functions: write.input.checked ? list.chosen() : [] });
+  const asked = () => (included() ? writes.map((f) => f.signature).filter((sig) => !choice().functions.includes(sig)) : []);
+  const fields = el('fieldset', { class: 'plain' },
+    read.node, writes.length ? write.node : null, writes.length ? fns : null, guest ? null : pub.node, ...codeToggle(source));
   const title = el('span', { class: 'hint' });
   const retitle = () => {
+    fields.disabled = !included();
+    fns.classList.toggle('hidden', !write.input.checked);
     const c = choice();
-    const parts = [];
     const ask = asked();
-    if (writes.length) parts.push(ask.length === 0 ? 'every function' : ask.length === writes.length ? 'asks you before every function' : `asks you before ${ask.map(fnName).join(', ')}`);
-    if (!c.read) parts.push('no reads');
-    if (!c.deploy) parts.push('no new contracts');
-    if (!c.join) parts.push('no joins');
-    if (!c.leave) parts.push('no leaving');
-    if (c.public) parts.push('may make public');
+    const parts = [];
+    if (!included()) parts.push('left out: it may not use these');
+    else {
+      parts.push(c.read ? 'reads' : 'no reads');
+      if (writes.length) parts.push(ask.length === 0 ? 'writes' : ask.length === writes.length ? 'asks you before every write' : `asks you before ${ask.map(fnName).join(', ')}`);
+    }
     title.textContent = parts.join(' · ');
     onChange();
   };
   const node = el('details', { class: 'source' },
-    el('summary', {}, el('span', { class: 'name' }, name), title),
-    el('div', {},
-      el('h4', {}, 'Without asking you, it may'),
-      read.node, deploy.node, join.node, leave.node, guest ? null : pub.node,
-      writes.length ? el('h4', {}, 'And call these functions (your node signs them for you)') : null,
-      writes.length ? list.node : null,
-      ...codeToggle(source)));
-  for (const input of [read.input, deploy.input, join.input, leave.input, pub.input, ...list.boxes]) input.addEventListener('change', retitle);
+    el('summary', {}, include, el('span', { class: 'name' }, name), title),
+    el('div', {}, fields));
+  for (const input of [include, read.input, write.input, pub.input, ...list.boxes]) input?.addEventListener('change', retitle);
   retitle();
-  return { node, choice, asked, name, sourceHash: compiled.sourceHash };
+  return { node, choice, asked, included, name, sourceHash: compiled.sourceHash };
 }
 
-/** Shows panels under "More details" (title, and a note after it). */
-function showPanels(panels, { open = false, title = 'More details', note = '' } = {}) {
-  $('#sources').replaceChildren(...panels.map((p) => p.node));
+/** Shows the global options and the contracts' panels under "More details" (title, and a note after it). */
+function showPanels(global, panels, { open = false, title = 'More details', note = '' } = {}) {
+  $('#sources').replaceChildren(...global.nodes, ...panels.map((p) => p.node));
   moreTitle(title, note);
   $('#more').open = open;
   if (panels.length === 1) panels[0].node.open = true;
@@ -349,12 +377,11 @@ function moreTitle(title, note = '') {
 /** The summary lines of what panels let the app do. */
 function panelSummary(panels) {
   const asked = [...new Set(panels.flatMap((p) => p.asked().map(fnName)))];
-  const pub = panels.filter((p) => p.choice().public).map((p) => p.name);
-  return [
-    ...(asked.length ? [{ text: `Asks you before: ${asked.join(', ')}`, kind: 'ask' }] : []),
-    ...(pub.length ? [{ text: `May make your ${pub.join(', ')} contracts public`, kind: 'public' }] : []),
-  ];
+  return asked.length ? [{ text: `Asks you before: ${asked.join(', ')}`, kind: 'ask' }] : [];
 }
+
+/** The app's name, as the app gives it, shown safely; '' if it gives none. */
+const appName = () => visibleName((request.appName ?? '').trim()).text;
 
 async function showConnect(ibc, identity, host) {
   $('#title').textContent = `${host} wants to know who you are`;
@@ -369,8 +396,9 @@ async function showConnect(ibc, identity, host) {
 }
 
 async function showTrust(ibc, identity, host) {
-  $('#title').textContent = `Trust ${host}?`;
-  $('#what').textContent = 'It will act for you through your node, without asking you each time: read, write, create, join and leave contracts.';
+  const name = appName();
+  $('#title').textContent = `Do you trust the application ${name ? `${name} ` : ''}on ${origin}?`;
+  $('#what').textContent = 'The app asks for your permission to modify your personal digital agent on your behalf.';
   status($('#status'), 'Reading its code on your node…');
   const compiled = [];
   for (const s of request.sources) compiled.push(await ibc.compile(s.source, s.contract ?? ''));
@@ -378,26 +406,51 @@ async function showTrust(ibc, identity, host) {
   const app = await siteOf(ibc);
   const seen = new Set();
   const panels = [];
-  const refresh = () => summary([
-    { text: `${panels.length === 1 ? 'Contract' : `${panels.length} contracts`}: ${panels.map((p) => p.name).join(', ')}` },
-    ...panelSummary(panels)]);
+  let global = null;
+  const count = el('p', { class: 'lead count' });
+  $('#what').after(count);
+  // Every permission is an action: creating, joining and leaving (once for
+  // all), and in each included contract, reading, each function, and public.
+  const refresh = () => {
+    if (!global) return;
+    const g = global.choice();
+    const chosen = panels.filter((p) => p.included());
+    const actions = [g.deploy, g.join, g.leave].filter(Boolean).length + chosen.reduce((n, p) => {
+      const c = p.choice();
+      return n + (c.read ? 1 : 0) + c.functions.length + (c.public ? 1 : 0);
+    }, 0);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    count.textContent = `The app asks your permission for ${plural(actions, 'action')} over ${plural(chosen.length, 'contract')}.`;
+  };
   request.sources.forEach((s, i) => {
     if (seen.has(compiled[i].sourceHash)) return;
     seen.add(compiled[i].sourceHash);
     panels.push(sourcePanel(compiled[i], s.source, {
       proposePublic: s.public === true, exclude: s.exclude, current: app.site?.permissions?.[compiled[i].sourceHash],
-      onChange: () => refresh(),
+      optional: true, onChange: () => refresh(),
     }));
   });
+  global = globalPanel(app.site, refresh);
   refresh();
-  showPanels(panels);
+  showPanels(global, panels);
+  if (panels.length === 1) panels[0].node.open = false;
   $('#approve').textContent = 'Trust';
   $('#after').classList.remove('hidden');
   return async () => {
-    const perSource = panels.map((p) => permissionItems(ibc, { app: origin, appKey: request.appKey, sourceHash: p.sourceHash, ...p.choice() }));
-    const items = perSource.flat();
+    const chosen = panels.filter((p) => p.included());
+    if (!chosen.length) {
+      // Everything manual: the app is only connected, and asks the user each time.
+      if (!app.known) {
+        const items = [{ type: 'Device', message: { agent: identity.agent, app: origin, appKey: request.appKey, nonce: nonce() } }];
+        await registerSigned(ibc, items, await signBatch(rootSigner(identity), items));
+      }
+      return { sources: [] };
+    }
+    const items = chosen.flatMap((p) => permissionItems(ibc, {
+      app: origin, appKey: request.appKey, sourceHash: p.sourceHash, ...global.choice(), ...p.choice(),
+    }));
     await registerSigned(ibc, items, await signBatch(rootSigner(identity), items));
-    return { sources: panels.map((p) => ({ sourceHash: p.sourceHash, public: p.choice().public })) };
+    return { sources: chosen.map((p) => ({ sourceHash: p.sourceHash, public: p.choice().public })) };
   };
 }
 
@@ -416,10 +469,11 @@ function newPermissions(app, compiled, source, { guest = false } = {}) {
   panel = sourcePanel(compiled, source, {
     proposePublic: request.public === true, exclude: request.exclude, guest, onChange: () => panel && refresh(),
   });
-  showPanels([panel]);
+  const global = globalPanel(app.site);
+  showPanels(global, [panel]);
   refresh();
   $('#after').classList.remove('hidden');
-  return panel;
+  return { choice: () => ({ ...global.choice(), ...panel.choice() }) };
 }
 
 async function showDeploy(ibc, identity, host) {
@@ -471,11 +525,12 @@ async function showPermit(ibc, identity, host) {
     proposePublic: request.public === true, exclude: request.exclude, current: app.site?.permissions?.[sourceHash], guest,
     onChange: () => panel && summary(panelSummary([panel])),
   });
+  const global = globalPanel(app.site);
   summary(panelSummary([panel]));
-  showPanels([panel], { open: true, title: `What ${host} may do without asking` });
+  showPanels(global, [panel], { open: true, title: `What ${host} may do without asking` });
   const isPublic = guest ? null : publicForm(c.public === true);
   return async () => {
-    const items = permissionItems(ibc, { app: origin, appKey: request.appKey, sourceHash, ...panel.choice() });
+    const items = permissionItems(ibc, { app: origin, appKey: request.appKey, sourceHash, ...global.choice(), ...panel.choice() });
     const publish = isPublic && isPublic() !== (c.public === true) ? [publishItem(ibc, c.id, isPublic())] : [];
     const envs = await signBatch(rootSigner(identity), [...items, ...publish]);
     await registerSigned(ibc, items, envs);

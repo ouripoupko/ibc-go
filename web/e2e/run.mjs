@@ -162,6 +162,9 @@ async function appClick(appPage, button, { approve = null } = {}) {
       title: await text(popup, '#title'), what: await text(popup, '#what'),
       permissions: await popup.$eval('#more', (p) => !p.classList.contains('hidden')),
       summary: await text(popup, '#summary'),
+      count: await popup.$eval('.count', (c) => c.textContent).catch(() => ''),
+      options: await popup.$$eval('#sources > .option', (os) => os.map((o) => o.textContent.trim())),
+      includes: await popup.$$eval('#sources details.source > summary input', (bs) => bs.filter((b) => b.checked).length),
       public: await popup.$eval('#public-box', (b) => !b.classList.contains('hidden') && b.querySelector('#public').checked),
     };
     // check: exactly the functions to allow (every one starts ticked).
@@ -428,8 +431,11 @@ try {
   n = boxes.length;
   a = { create: 'dana', shot: 'approve-trust' };
   line = await appClick(pApp4, 'trust', { approve: a });
-  check('trust: one approval on the node, after creating the identity', line === 'trust 1' && /^Trust localhost:2799\?$/.test(a.seen.title)
-    && /Asks you before: setTopic/.test(a.seen.summary) && since(n).length === 3, `${line} · ${a.seen.title} · ${a.seen.summary} · ${since(n).join(' | ')}`);
+  check('trust: one approval on the node, after creating the identity', line === 'trust 1' && a.seen.title === 'Do you trust the application Test Chat on http://localhost:2799?'
+    && /modify your personal digital agent/.test(a.seen.what) && a.seen.summary === ''
+    && a.seen.count === 'The app asks your permission for 6 actions over 1 contract.'
+    && a.seen.options.join(',') === 'Create new contracts,Join contracts,Leave contracts' && a.seen.includes === 1
+    && since(n).length === 3, `${line} · ${a.seen.title} · ${a.seen.count} · ${since(n).join(' | ')}`);
   n = boxes.length;
   line = await appClick(pApp4, 'deploy');
   check('the trusted app deploys silently', /^deploy "0x/.test(line) && since(n).length === 0, `${line} ${since(n)}`);

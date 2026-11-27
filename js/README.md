@@ -22,7 +22,7 @@ the user's node:
 ```js
 import { IbcApp } from '@ouripoupko/ibc';
 
-const app = await IbcApp.open('https://node.example');   // the user's node
+const app = await IbcApp.open('https://node.example', { name: 'Chat' });   // the user's node, and the app's name
 // app.agent: the user's agent id, once the user approved the app; null before.
 
 // A source is the contract's files, by path; they import each other by these paths.
@@ -44,8 +44,11 @@ app.onEvent((event) => console.log(event));                 // events of the app
 contract if the source has several; `public: true` asks to also make the user's copies of its
 contracts public, or private again (a profile, for example); `exclude` lists functions, by name or signature, that the node
 should ask the user about each time (payments, votes). The user sees it as one question, with the
-details folded away, and approves it with one passkey prompt. `app.connect()` only asks who the
-user is, with no permissions.
+details folded away, and approves it with one passkey prompt. In the details the user may leave a
+source out, or keep the app from creating, joining or leaving contracts at all; the result's
+`sources` lists the sources the user included (none if the user made everything manual: then the app is only connected, and asks each time). `IbcApp.open`'s `name` is the app's name, which the
+page shows with the app's site ("Do you trust the application Chat on https://chat.example?").
+`app.connect()` only asks who the user is, with no permissions.
 
 `deploy`, `join`, `leave`, `setPublic`, `read` and `write` try silently first, and open the approval page when the node
 says the user must approve: for a source the user did not trust the app with, the page asks for

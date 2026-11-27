@@ -695,31 +695,40 @@ async function appStore(op, value) {
  * this browser keeps and cannot export; the user's node learns it when the
  * user first approves the app.
  *
- *   const app = await IbcApp.open('https://node.example');
+ *   const app = await IbcApp.open('https://node.example', { name: 'Chat' });
  *   await app.trust([{ source }]);                       // on a click: the user approves, once
  *   const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });   // silent
  *   await app.write(chat, 'post', { text: 'hi' });       // silent
  */
 export class IbcApp {
     node;
+    /** The app's name, which the node's page shows the user next to the app's site. */
+    name;
     /** The client the app uses once the user approved it; null before. */
     ibc = null;
     #kept;
-    /** Opens the app's connection to the user's node, making the app's key the first time. */
-    static async open(nodeUrl) {
+    /**
+     * Opens the app's connection to the user's node, making the app's key the
+     * first time. name is the app's name (at most 64 characters): the node's
+     * page shows it to the user, with the app's site, when it asks them.
+     */
+    static async open(nodeUrl, { name = '' } = {}) {
+        if (name.length > 64)
+            throw new IbcError('the app\'s name is longer than 64 characters');
         let kept = await appStore('get');
         if (!kept || kept.node !== new URL(nodeUrl).origin) {
             kept = { node: new URL(nodeUrl).origin, key: await newP256Key(), agent: null };
             await appStore('put', kept);
         }
-        const app = new IbcApp(kept);
+        const app = new IbcApp(kept, name);
         if (kept.agent)
             await app.#connect(kept.agent);
         return app;
     }
-    constructor(kept) {
+    constructor(kept, name) {
         this.#kept = kept;
         this.node = kept.node;
+        this.name = name;
     }
     /** The agent the app acts for, once the user approved it; null before. */
     get agent() {
@@ -733,7 +742,9 @@ export class IbcApp {
         this.ibc ??= await Ibc.connect(this.node, { agent, appKey: this.#kept.key });
     }
     async #approve(request) {
-        const result = await approve(this.node, { ...request, appKey: toHex(this.#kept.key.publicKey) });
+        const result = await approve(this.node, {
+            ...request, appKey: toHex(this.#kept.key.publicKey), ...(this.name ? { appName: this.name } : {}),
+        });
         if (result?.agent)
             await this.#connect(result.agent);
         return result;
@@ -751,9 +762,12 @@ export class IbcApp {
     /**
      * Asks the user, once, to trust the app with these contract sources: one
      * approval on the node's page. Then the app reads, calls the functions it
-     * did not exclude, deploys the sources and joins their contracts, without
-     * asking again. The page shows the details for the user to review or
-     * change. Call it from a click handler.
+     * did not exclude, deploys the sources and joins and leaves their
+     * contracts, without asking again. The page shows the details for the user
+     * to review or change: the user may leave a source out, or not let the app
+     * create, join or leave contracts at all. The result lists the sources the
+     * user included; none if the user made everything manual (the app is then
+     * only connected, and asks each time). Call it from a click handler.
      */
     async trust(sources) {
         return this.#approve({ type: 'trust', sources });

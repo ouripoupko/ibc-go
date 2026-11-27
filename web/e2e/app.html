@@ -26,7 +26,7 @@
     const params = new URLSearchParams(location.search);
     const out = document.querySelector('#out');
     const log = (line) => { out.textContent += `${line}\n`; };
-    const app = await IbcApp.open(params.get('node'));
+    const app = await IbcApp.open(params.get('node'), { name: 'Test Chat' });
     let chat = params.get('chat');
     const run = (name, fn) => document.querySelector(`#${name}`).addEventListener('click', async () => {
       try {

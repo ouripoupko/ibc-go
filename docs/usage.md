@@ -363,7 +363,7 @@ approve something.
 ```js
 import { IbcApp } from '@ouripoupko/ibc';
 
-const app = await IbcApp.open('https://node.example');   // the user's node
+const app = await IbcApp.open('https://node.example', { name: 'Chat' });   // the user's node, and the app's name
 // app.agent is the user's agent id once the user approved the app here; null before.
 
 // On a click (browsers open the node's page only from a click):
