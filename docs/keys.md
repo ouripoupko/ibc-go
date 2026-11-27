@@ -79,7 +79,9 @@ An app on any site acts for the user through the user's node, never with the use
 - **Permissions, per contract source.** The first time an app uses a contract source, the user
   decides, on the node's page:
   - **read without asking:** yes by default;
-  - **functions the node may call without asking:** none by default; the user ticks each one.
+  - **functions the node may call without asking:** all of them by default; the user may untick any
+    (the page also has an "All functions" box). When the app has permissions for the source already,
+    the page starts from them.
 
   The root key signs this choice (a **consent**, kept by the node) and, if functions are ticked, the
   **grant** partners need. Both name the contract's **source hash**, the keccak256 of its Solidity

@@ -295,21 +295,4 @@ upgrade together.
 
 ## Not implemented yet
 
-- **The personal ledger** of the ssDA paper: one DAG per agent with same-contract and same-agent
-  pointers, linking an agent's actions across contracts.
-- **Recovering an identity** whose passkey is lost: future work, through trusted friends.
-- **A native app for the root key.** The root passkey belongs to the node's web address for now.
-- **Contract events.** Logs emitted by contracts are discarded.
-- **Guests' trust in hosts.** A guest's node takes a host's answer to a read as it is, and is not
-  told when the guest is removed (it learns at its next call). See
-  [guests](consensus.md#11-guests).
-- **Unverified refusals.** A `join_result` refusal is accepted from any node, so a stranger could
-  tell a joining agent that it was refused. The welcome's configuration is trusted from the
-  welcoming member's node; the ledger replayed from it is checked transaction by transaction.
-- **Duplicates after recovery.** Records applied again after a crash publish their replies again;
-  clients must tolerate duplicate events.
-- **Execution rules version.** Records do not yet say which execution rules (EVM fork, gas limit,
-  block context) interpret them.
-- **Consensus variants.** No timeout in eventual synchrony, and no asynchronous variant with a
-  shared coin. The finality window is an [open issue](consensus.md#open-issue-the-finality-window).
-- **Packaging.** No Dockerfile or compose file yet.
+See [open issues](open-issues.md), the one list of what is missing, undecided or promised.

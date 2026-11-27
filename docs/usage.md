@@ -122,8 +122,8 @@ An app on another site never holds your keys. It has a key of its own, and works
    opens your node's **approval page**. You see what it asks (and the code, if you want), and choose what it may
    do without asking you:
    - **read these contracts:** on by default;
-   - **call these functions:** off by default; tick the ones you trust it with, such as `post` in a
-     chat. Your node then signs those calls for you.
+   - **call these functions:** all on by default; untick the ones you want it to ask you about
+     each time. Your node signs the ticked calls for you.
 
    You approve with your passkey, once. When the app asks you to join a contract, it sends the
    contract's source: you read it, and approve the join and these permissions together.

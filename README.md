@@ -22,7 +22,7 @@ This is the Go version of [ibc](https://github.com/ouripoupko/ibc):
 - **A node is a single program** with its own embedded database.
 
 > **Work in progress.** The essentials work end to end, but parts of the design are still to
-> come. See [what is missing](docs/architecture.md#not-implemented-yet).
+> come. See [what is missing](docs/open-issues.md).
 
 ## Documentation
 
