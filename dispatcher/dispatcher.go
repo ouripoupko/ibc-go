@@ -38,6 +38,7 @@ const (
 	actionJoinContract  = "join_contract"
 	actionLeaveContract = "leave_contract"
 	actionRotateKey     = "rotate_key"
+	actionUpdateAddress = "update_address"
 	actionRead          = "contract_read"
 	actionStream        = "stream"
 	actionRegisterApp   = "register_app"
@@ -350,6 +351,9 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 
 	case route{http.MethodPut, actionRotateKey}:
 		return d.submit(record, body, identity.KindRotateKey)
+
+	case route{http.MethodPut, actionUpdateAddress}:
+		return d.submit(record, body, identity.KindUpdateAddress)
 
 	case route{http.MethodPut, actionJoinContract}:
 		if sq, err := parseQuery(body); err != nil || sq != nil {

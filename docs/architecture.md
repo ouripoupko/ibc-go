@@ -60,9 +60,9 @@ execution.Navigator.Submit
 
 ## The life of a transaction
 
-1. **The client** builds a transaction (deploy, call, join, leave or rotate_key) and has the user
-   sign it with the root key (a passkey, or a key file); or, for a call an app may make silently,
-   the node signs it under the user's grant.
+1. **The client** builds a transaction (deploy, call, join, leave, rotate_key or update_address)
+   and has the user sign it with the root key (a passkey, or a key file); or, for a call an app may
+   make silently, the node signs it under the user's grant.
 2. **The dispatcher** checks that the agent in the URL is the signer and hands the transaction to
    the router.
 3. **The router** verifies the signature and gives it to the agent's miner of the contract, which

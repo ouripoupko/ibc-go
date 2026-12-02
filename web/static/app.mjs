@@ -372,6 +372,7 @@ function explain(type, m, batch) {
     case 'Transaction:join': return words(body.guest ? 'join as a guest' : 'join', short(m.contract));
     case 'Transaction:leave': return words('leave', short(m.contract));
     case 'Transaction:rotate_key': return words('move to', body.node);
+    case 'Transaction:update_address': return words('change address to', body.node);
     default: return words(type ?? '', m.kind ?? m.action ?? '');
   }
 }

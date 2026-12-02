@@ -97,25 +97,23 @@ func (s *RecordingSender) Requests() []Request {
 // ErrOutboxClosed is returned when a request is queued after Close.
 var ErrOutboxClosed = errors.New("outbox is closed")
 
-// Outbox sends queued requests one at a time, in order, from its own
-// goroutine. It replaces the Python Queue plus sender thread. The queue is
-// unbounded, so a slow or unreachable partner never blocks the caller.
-// Failed sends are logged and dropped, as in Python.
+// Outbox sends queued requests from goroutines of its own, one lane per
+// recipient node. Each lane sends in order, one request at a time, so a node
+// receives what was queued for it in order; lanes do not wait for each
+// other, so a node that is slow or never answers delays only what is queued
+// for it. A lane's goroutine ends when its queue is empty. The queues are
+// unbounded, so Put never blocks. Failed sends are logged and dropped.
 type Outbox struct {
 	sender Sender
 	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []Request
+	lanes  map[string][]Request // queued requests, by recipient node
 	closed bool
-	done   chan struct{}
+	wg     sync.WaitGroup
 }
 
-// NewOutbox starts an outbox that delivers through sender.
+// NewOutbox returns an outbox that delivers through sender.
 func NewOutbox(sender Sender) *Outbox {
-	o := &Outbox{sender: sender, done: make(chan struct{})}
-	o.cond = sync.NewCond(&o.mu)
-	go o.run()
-	return o
+	return &Outbox{sender: sender, lanes: map[string][]Request{}}
 }
 
 // Put queues a request.
@@ -125,39 +123,50 @@ func (o *Outbox) Put(req Request) error {
 	if o.closed {
 		return ErrOutboxClosed
 	}
-	o.queue = append(o.queue, req)
-	o.cond.Signal()
+	key := recipientNode(req.URL)
+	queue, running := o.lanes[key]
+	o.lanes[key] = append(queue, req)
+	if !running {
+		o.wg.Add(1)
+		go o.run(key)
+	}
 	return nil
 }
 
 // Close stops the outbox after every queued request has been sent.
 func (o *Outbox) Close() {
 	o.mu.Lock()
-	if !o.closed {
-		o.closed = true
-		o.cond.Signal()
-	}
+	o.closed = true
 	o.mu.Unlock()
-	<-o.done
+	o.wg.Wait()
 }
 
-func (o *Outbox) run() {
-	defer close(o.done)
+// run sends a lane's requests until its queue is empty.
+func (o *Outbox) run(key string) {
+	defer o.wg.Done()
 	for {
 		o.mu.Lock()
-		for len(o.queue) == 0 && !o.closed {
-			o.cond.Wait()
-		}
-		if len(o.queue) == 0 {
+		queue := o.lanes[key]
+		if len(queue) == 0 {
+			delete(o.lanes, key)
 			o.mu.Unlock()
 			return
 		}
-		req := o.queue[0]
-		o.queue[0] = Request{}
-		o.queue = o.queue[1:]
+		req := queue[0]
+		queue[0] = Request{}
+		o.lanes[key] = queue[1:]
 		o.mu.Unlock()
 		if _, err := o.sender.Send(context.Background(), req); err != nil {
 			slog.Warn("send to partner failed", "url", req.URL, "err", err)
 		}
 	}
+}
+
+// recipientNode is the node a request goes to: its URL's scheme and host.
+func recipientNode(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	return u.Scheme + "://" + u.Host
 }

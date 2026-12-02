@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 type received struct {
@@ -108,5 +110,54 @@ func TestOutboxPutDoesNotBlock(t *testing.T) {
 	outbox.Close()
 	if n := len(s.Requests()); n != 10_000 {
 		t.Fatalf("sent %d, want 10000", n)
+	}
+}
+
+// laneSender holds every send to a stuck node until released, and records
+// the others.
+type laneSender struct {
+	stuck   string
+	release chan struct{}
+	RecordingSender
+}
+
+func (s *laneSender) Send(ctx context.Context, req Request) ([]byte, error) {
+	if recipientNode(req.URL) == s.stuck {
+		<-s.release
+	}
+	return s.RecordingSender.Send(ctx, req)
+}
+
+// A node that never answers delays only what is queued for it.
+func TestOutboxStuckNodeDelaysOnlyItself(t *testing.T) {
+	s := &laneSender{stuck: "http://stuck:1", release: make(chan struct{})}
+	outbox := NewOutbox(s)
+	for i := range 3 {
+		_ = outbox.Put(Request{URL: fmt.Sprintf("http://stuck:1/ibc/app/a/c?%d", i)})
+		_ = outbox.Put(Request{URL: fmt.Sprintf("http://live:2/ibc/app/b/c?%d", i)})
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(s.Requests()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	got := s.Requests()
+	if len(got) != 3 {
+		t.Fatalf("sent %d to the live node while the other was stuck, want 3", len(got))
+	}
+	for i, req := range got {
+		if want := fmt.Sprintf("http://live:2/ibc/app/b/c?%d", i); req.URL != want {
+			t.Errorf("request %d = %s, want %s", i, req.URL, want)
+		}
+	}
+	close(s.release)
+	outbox.Close()
+	got = s.Requests()
+	if len(got) != 6 {
+		t.Fatalf("sent %d after release, want 6", len(got))
+	}
+	for i, req := range got[3:] {
+		if want := fmt.Sprintf("http://stuck:1/ibc/app/a/c?%d", i); req.URL != want {
+			t.Errorf("stuck request %d = %s, want %s", i, req.URL, want)
+		}
 	}
 }

@@ -38,6 +38,9 @@ const (
 	KindJoin      = "join"
 	KindLeave     = "leave"
 	KindRotateKey = "rotate_key"
+	// KindUpdateAddress changes the URL of the agent's node in a contract,
+	// not its key: for a member or a guest.
+	KindUpdateAddress = "update_address"
 )
 
 var (
@@ -237,7 +240,7 @@ func (t Transaction) check() error {
 		if t.Contract != "" {
 			return errors.New("a deploy has no contract")
 		}
-	case KindCall, KindJoin, KindLeave, KindRotateKey:
+	case KindCall, KindJoin, KindLeave, KindRotateKey, KindUpdateAddress:
 		if t.Contract == "" {
 			return fmt.Errorf("a %s needs a contract", t.Kind)
 		}
@@ -316,6 +319,11 @@ type (
 		Node    string            `json:"node"` // the URL of the agent's new node
 		NodeKey ethcommon.Address `json:"nodeKey"`
 	}
+	// An address update gives the agent's node in the contract a new URL.
+	// It names no key: the node stays the same node.
+	UpdateAddressBody struct {
+		Node string `json:"node"`
+	}
 )
 
 // ParseBody decodes the body for the transaction's kind. Numbers are kept
@@ -333,6 +341,8 @@ func (t Transaction) ParseBody() (any, error) {
 		body = &LeaveBody{}
 	case KindRotateKey:
 		body = &RotateKeyBody{}
+	case KindUpdateAddress:
+		body = &UpdateAddressBody{}
 	default:
 		return nil, fmt.Errorf("%w %q", ErrBadKind, t.Kind)
 	}
@@ -375,6 +385,10 @@ func (t Transaction) ParseBody() (any, error) {
 	case *RotateKeyBody:
 		if b.NodeKey == (ethcommon.Address{}) || b.Node == "" {
 			return nil, errors.New("rotate_key body needs node and nodeKey")
+		}
+	case *UpdateAddressBody:
+		if b.Node == "" {
+			return nil, errors.New("update_address body needs node")
 		}
 	}
 	return body, nil

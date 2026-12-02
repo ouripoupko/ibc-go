@@ -615,6 +615,32 @@ export class Ibc {
         const event = await this.submit('PUT', 'leave_contract', { body: await this.sign('leave', contract, {}) });
         return event.reply;
     }
+    /**
+     * Moves the agent's part in a contract to another node, or replaces a
+     * compromised node key: node and nodeKey are the new node's URL and key.
+     * Send it to the agent's current node, after registering the agent on the
+     * new one; the new node then receives the contract's history from the
+     * partners and takes over. Resolves with the decision. A guest cannot
+     * rotate its key: it leaves and joins again. Only the root key signs it,
+     * so IbcApp does not offer it.
+     */
+    async rotateKey(contract, node, nodeKey) {
+        const body = { node: node.replace(/\/+$/, ''), nodeKey };
+        const event = await this.submit('PUT', 'rotate_key', { body: await this.sign('rotate_key', contract, body) });
+        return event.reply;
+    }
+    /**
+     * Tells a contract's partners that the agent's node, the same node with the
+     * same key, now answers at node (by default, the URL this client talks to).
+     * A partner or a guest sends one for each contract it has a part in, and
+     * registers again with the new URL. Resolves with the decision: false if the
+     * agent is neither a partner nor a guest of the contract. Only the root key
+     * signs it, so IbcApp does not offer it: an app may not move a user's node.
+     */
+    async updateAddress(contract, node = this.url) {
+        const event = await this.submit('PUT', 'update_address', { body: await this.sign('update_address', contract, { node }) });
+        return event.reply;
+    }
     /** Closes the event stream. */
     close() {
         const wasRunning = this.#running;

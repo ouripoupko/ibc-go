@@ -150,6 +150,13 @@ the ABIs the deploy carries, the node encodes the call, and the root signs the c
 `functionOf`, `functionsOf` and `signatureOf` do the finding, and permissions name functions by
 signature.
 
+When the node moves to a new URL (the same node, with the same key), connect to it there, register
+again, and send `ibc.updateAddress(contract)` for each contract: the partners then reach the node at its
+new URL. To move to another node (a new key), register on the new node, and send
+`ibc.rotateKey(contract, newNodeUrl, newNodeKey)` to the current one for each contract: the new node
+receives each contract's history and takes over. `IbcApp` offers neither: only the root key signs
+them.
+
 The signing functions (EIP-712 digests, passkeys, WebCrypto keys, Merkle batches) are exported too, and
 from `@ouripoupko/ibc/keys` alone.
 

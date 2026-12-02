@@ -147,7 +147,7 @@ func (n *Navigator) Submit(agent string, record Record) error {
 		if err := n.storeContract(agent, record); err != nil {
 			return err
 		}
-	case ActionWrite, ActionJoin, ActionLeave, ActionRotateKey:
+	case ActionWrite, ActionJoin, ActionLeave, ActionRotateKey, ActionUpdateAddress:
 		exists, err := n.contracts(agent).Has(record.Contract)
 		if err != nil {
 			return err

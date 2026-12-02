@@ -504,6 +504,57 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 	}
 }
 
+// An address update changes only the URL of a known agent's node; a
+// stranger's is refused and leaves no partner behind.
+func TestUpdateAddress(t *testing.T) {
+	a := newAgent(t, alice)
+	carol, stranger := newKey(t), newKey(t)
+	partners := a.doc.GetSubCollection(PartnersCollection)
+	ts := "20240102030500000000"
+	nodeKey := newKey(t)
+	if out := a.apply(t, signedRecord(t, carol, identity.KindJoin, contract, joinBody(nodeKey), ts)); out.Decision == nil || !*out.Decision {
+		t.Fatalf("join outcome = %+v", out)
+	}
+
+	update := signedRecord(t, carol, identity.KindUpdateAddress, contract, `{"node":"http://moved.example"}`, ts)
+	if out := a.apply(t, update); out.Decision == nil || !*out.Decision || out.Value != true {
+		t.Fatalf("update outcome = %+v", out)
+	}
+	p, _ := partners.Document(identity.Address(carol).Hex()).Fields()
+	if p["address"] != "http://moved.example" || p["nodeKey"] != identity.Address(nodeKey).Hex() || p["profile"] != "p" {
+		t.Fatalf("partner after the update = %v", p)
+	}
+
+	refused := signedRecord(t, stranger, identity.KindUpdateAddress, contract, `{"node":"http://evil.example"}`, ts)
+	if out := a.apply(t, refused); out.Decision == nil || *out.Decision {
+		t.Fatalf("a stranger's update outcome = %+v", out)
+	}
+	if ok, _ := partners.Has(identity.Address(stranger).Hex()); ok {
+		t.Fatal("a stranger's update made it a partner")
+	}
+}
+
+// The body names a node and nothing else; a node may not sign it.
+func TestUpdateAddressBody(t *testing.T) {
+	key := newKey(t)
+	tx := identity.Transaction{Kind: identity.KindUpdateAddress, Contract: contract, Agent: identity.Address(key), Nonce: "n", Body: `{}`}
+	stx, _ := identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
+	if _, err := stx.Verify(); err == nil {
+		t.Fatal("an update without a node was accepted")
+	}
+	tx.Contract = ""
+	tx.Body = `{"node":"http://moved.example"}`
+	stx, _ = identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
+	if _, err := stx.Verify(); err == nil {
+		t.Fatal("an update without a contract was accepted")
+	}
+	g := identity.Grant{Agent: identity.Address(key), NodeKey: identity.Address(newKey(t)), SourceHash: ethcommon.HexToHash(testSourceHash),
+		Kind: identity.KindUpdateAddress, Nonce: "n"}
+	if err := identity.VerifyGrant(&identity.Certificate{Grant: g}); err == nil || !strings.Contains(err.Error(), "update_address") {
+		t.Fatal("a grant for an address update was accepted")
+	}
+}
+
 // The Club contract decides: only invited agents join.
 func TestMembershipPolicies(t *testing.T) {
 	owner, bob, carol := newKey(t), newKey(t), newKey(t)

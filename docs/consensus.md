@@ -93,7 +93,7 @@ from the block alone, without a clock ([Identity and keys](keys.md#6-the-signatu
 domain:  { name: "ibc", version: "1" }
 Transaction {
   contract: string    the contract id; empty for a deploy
-  kind:     string    deploy | call | join | leave | rotate_key
+  kind:     string    deploy | call | join | leave | rotate_key | update_address
   agent:    address   the signer
   nonce:    string    random, so equal requests are still different transactions
   body:     string    JSON, by kind:
@@ -103,6 +103,7 @@ Transaction {
               join:       { node, nodeKey, profile }
               leave:      { member }
               rotate_key: { nodeKey }
+              update_address: { node }
 }
 ```
 
@@ -150,9 +151,9 @@ block, the blocks it points to and its configuration, so all correct miners agre
      correct miner always points to its previous block; a block with none starts a new chain, and
      two chains of one creator are an equivocation.
 5. **Time.** `time` is at least the time of every pointed block.
-6. **Payload.** Every transaction is valid (§4) and belongs to the contract. `call`, `leave` and
-   `rotate_key` transactions are by members; a `deploy` appears only in the creator's first block
-   of configuration 0.
+6. **Payload.** Every transaction is valid (§4) and belongs to the contract. `rotate_key`
+   transactions are by members; `call`, `leave` and `update_address` are by members or guests (§11);
+   a `deploy` appears only in the creator's first block of configuration 0.
 
 ## 6. The blocklace
 
@@ -242,7 +243,8 @@ first, and applied by the contract's goroutine.
 ## 10. Membership changes
 
 A contract's **configuration** is its members and each member's node key. The deploy creates
-configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transactions change it.
+configuration 0, with the creator alone. `join`, `leave`, `rotate_key` and `update_address`
+transactions by members change it.
 
 ### The rule
 
@@ -260,6 +262,9 @@ configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transa
      another (a leave naming another member is not a valid transaction);
    - `rotate_key` by a member is always accepted. It names the agent's new node (URL and key):
      rotating a key means moving to another node, or replacing a compromised one.
+   - `update_address` by a member is always accepted. It names the agent's node's new URL, and no
+     key: the node is the same, so it gets no welcome and keeps its state. Until the change is
+     applied, the others still send to the old URL; the moved node catches up by pulling (§8).
 4. **Switch at the leader.** Let *L* be the leader whose part of τ's output holds the change. If
    the change is accepted, configuration *k* ends at *L*: τ outputs nothing after *L*'s part.
    Configuration *k*+1 starts with *L* as its **anchor**: its first round is *L*'s depth + 1, and
@@ -368,10 +373,14 @@ The hosts cannot forge the guest's transactions, since every partner checks thei
   first member sends them.
 - **Leaving.** A guest may always leave. Its node forgets the contract at once. No one removes a
   guest, as for a member.
+- **A new URL.** A guest whose node moves to a new URL sends `update_address` through a host, like
+  its other transactions. It is not a configuration change. Execution approves it for a partner or
+  a guest of the contract, and refuses anyone else's; the members record the new URL, and send the
+  guest's events there.
 
 ### Limits
 
-- A guest cannot rotate its key: it leaves and joins again from its new node.
+- A guest cannot rotate its key: to move to another node, it leaves and joins again from there.
 - A guest cannot become a partner while it is a guest: it leaves first.
 - A guest's node does not check what its host answers to a read; a dishonest host can lie.
   Comparing the answers of several hosts is future work.

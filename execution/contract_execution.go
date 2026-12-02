@@ -266,7 +266,7 @@ func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) 
 		}
 		out.Result, err = c.state.Call(record.Agent, to, data, record.Timestamp)
 		out.Value = out.Result.Value
-	case ActionJoin, ActionLeave, ActionRotateKey:
+	case ActionJoin, ActionLeave, ActionRotateKey, ActionUpdateAddress:
 		var approved bool
 		approved, out.Result, err = c.decide(record)
 		if err == nil {
@@ -330,6 +330,8 @@ func (c *ContractExecution) checkGrant(agent string, g *identity.Grant) error {
 //     the agent's node signed it under a grant that does not fit the
 //     contract (checkGrant);
 //   - rotate_key: approved.
+//   - update_address: approved for a member or a guest of the contract (it
+//     changes only the URL of the agent's node); refused for anyone else.
 //
 // The decision is stored with the cursor, and the partners collection is
 // updated after it.
@@ -388,6 +390,17 @@ func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
 		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, true)
 		if err == nil && approved {
 			err = c.partnersDB.Document(agent.Hex()).Update(map[string]any{"address": b.Node, "nodeKey": b.NodeKey.Hex()})
+		}
+	case *identity.UpdateAddressBody:
+		// Only an agent the contract knows: a stranger's update must not
+		// create a partner.
+		known, herr := c.partnersDB.Has(agent.Hex())
+		if herr != nil {
+			return false, common.Result{}, herr
+		}
+		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, known)
+		if err == nil && approved {
+			err = c.partnersDB.Document(agent.Hex()).Update(map[string]any{"address": b.Node})
 		}
 	default:
 		return false, common.Result{}, fmt.Errorf("%s record with a %T body", record.Action, body)

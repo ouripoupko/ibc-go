@@ -131,7 +131,7 @@ func signCommand(args []string) error {
 	var out any
 	switch args[0] {
 	case "tx":
-		kind := fs.String("kind", "", "deploy, call, join, leave or rotate_key")
+		kind := fs.String("kind", "", "deploy, call, join, leave, rotate_key or update_address")
 		contract := fs.String("contract", "", "the contract id (empty for a deploy)")
 		body := fs.String("body", "{}", "the transaction body, JSON")
 		if err := fs.Parse(args[1:]); err != nil {

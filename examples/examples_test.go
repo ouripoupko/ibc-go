@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,10 @@ type client struct {
 	writer  identity.KeySigner // the root key, as a signer
 	agent   string             // the root key's address
 	events  chan map[string]any
+	hang    *atomic.Bool // while set, the node accepts requests but never answers
+	offline *atomic.Bool // while set, the node refuses other nodes' messages (it is down for them)
+	gone    *atomic.Bool // set when the node moved: its old URL answers nothing but errors
+	handler http.Handler // the node's, to serve it at another URL
 }
 
 func newClient(t *testing.T) *client {
@@ -49,15 +54,32 @@ func newClient(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(n.Handler())
+	hang, gone, offline, release := new(atomic.Bool), new(atomic.Bool), new(atomic.Bool), make(chan struct{})
+	handler := n.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			<-release // like a suspended phone: the connection is open, no answer comes
+			return
+		}
+		if gone.Load() {
+			http.Error(w, "moved", http.StatusServiceUnavailable)
+			return
+		}
+		if offline.Load() && r.URL.Query().Get("action") == "a2a_consent" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { _ = n.Close() })
+	t.Cleanup(func() { close(release) })
 	key, err := crypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &client{t: t, url: srv.URL, nodeKey: n.NodeKey(), key: key, writer: identity.Secp256k1Signer{Key: key}, agent: identity.Address(key).Hex(),
-		events: make(chan map[string]any, 100)}
+		events: make(chan map[string]any, 100), hang: hang, gone: gone, offline: offline, handler: handler}
 	c.openStream()
 	return c
 }
@@ -530,6 +552,143 @@ func TestChatGuest(t *testing.T) {
 	expect(t, "bob leaves", bob.await(bob.request("PUT", "leave_contract", chat, "", leave))["reply"], `true`)
 	expect(t, "bob's read after leaving", bob.read(chat, "count", nil), `{"message":"no such contract"}`)
 	expect(t, "alice's count", alice.read(chat, "count", nil), `"4"`)
+}
+
+// move serves the user's node at a new URL, and leaves nothing at the old
+// one; the user registers there again. The event stream, already open,
+// stays.
+func (c *client) move() {
+	c.t.Helper()
+	srv := httptest.NewServer(c.handler)
+	c.t.Cleanup(srv.Close)
+	c.gone.Store(true)
+	c.url = srv.URL
+	c.register()
+}
+
+// updateAddress tells the contract's partners the node's new URL.
+func (c *client) updateAddress(contract string) any {
+	c.t.Helper()
+	stx := c.sign(identity.KindUpdateAddress, contract, map[string]any{"node": c.url})
+	return c.await(c.request("PUT", "update_address", "", "", stx))["reply"]
+}
+
+// joinAsPartner asks host, on its node, to let the user join a contract of
+// the example name as a full partner; it returns the reply of the join.
+func (c *client) joinAsPartner(host *client, contract, name string) any {
+	c.t.Helper()
+	stx := c.sign(identity.KindJoin, contract, map[string]any{"node": c.url, "nodeKey": c.nodeKey,
+		"sourceHash": identity.SourceHash(source(c.t, name)).Hex()})
+	id := c.request("PUT", "join_contract", "", "", map[string]any{"tx": stx.Tx, "signature": stx.Signature,
+		"partner": map[string]any{"address": host.url, "agent": host.agent}})
+	return c.await(id)["reply"]
+}
+
+// post writes a post as c, and returns the request id, for others to await.
+func (c *client) post(contract, text string) any {
+	c.t.Helper()
+	data, _ := c.encode(contract, "post", map[string]any{"text": text})
+	stx := c.sign(identity.KindCall, contract, map[string]any{"data": data})
+	return c.request("POST", "contract_write", contract, "post", stx)
+}
+
+// A partner and a guest move their nodes to new URLs: each tells the
+// contract with an update_address, and both keep working.
+func TestUpdateAddress(t *testing.T) {
+	alice, bob, carol := newClient(t), newClient(t), newClient(t)
+	for _, c := range []*client{alice, bob, carol} {
+		c.register()
+	}
+	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+	expect(t, "bob joins as a partner", bob.joinAsPartner(alice, chat, "Chat"), `true`)
+	expect(t, "carol joins as a guest", carol.joinAsGuest(alice, chat, "Chat"), `true`)
+
+	// Bob, a partner, moves.
+	bob.move()
+	expect(t, "bob updates his address", bob.updateAddress(chat), `true`)
+	id := alice.post(chat, "from alice")
+	expect(t, "bob hears alice", bob.await(id)["reply"], `"0"`)
+	id = bob.post(chat, "from bob")
+	expect(t, "alice hears bob", alice.await(id)["reply"], `"1"`)
+
+	// Carol, a guest, moves.
+	carol.move()
+	expect(t, "carol updates her address", carol.updateAddress(chat), `true`)
+	id = alice.post(chat, "to carol")
+	expect(t, "carol hears alice", carol.await(id)["reply"], `"2"`)
+	expect(t, "carol posts", carol.write(chat, "post", map[string]any{"text": "from carol"}), `"3"`)
+	expect(t, "bob reads", bob.read(chat, "count", nil), `"4"`)
+
+	// A guest updates its address, not its key.
+	other, _ := crypto.GenerateKey()
+	rotate := carol.sign(identity.KindRotateKey, chat, map[string]any{"node": carol.url, "nodeKey": identity.Address(other).Hex()})
+	if got := carol.request("PUT", "rotate_key", "", "", rotate); !strings.Contains(fmt.Sprint(got), "leave, and join again") {
+		t.Errorf("a guest's rotate_key: %v", got)
+	}
+}
+
+// sendJoin sends the user's join, through host's node, and returns its id
+// without waiting for the outcome.
+func (c *client) sendJoin(host *client, contract, name string, guest bool) any {
+	c.t.Helper()
+	body := map[string]any{"node": c.url, "nodeKey": c.nodeKey, "sourceHash": identity.SourceHash(source(c.t, name)).Hex()}
+	if guest {
+		body["guest"], body["host"] = true, host.agent
+	}
+	stx := c.sign(identity.KindJoin, contract, body)
+	return c.request("PUT", "join_contract", "", "", map[string]any{"tx": stx.Tx, "signature": stx.Signature,
+		"partner": map[string]any{"address": host.url, "agent": host.agent}})
+}
+
+// A joining node that is down when the members welcome it still joins once
+// it is back: the welcome is not lost for good.
+func TestJoinSurvivesLostWelcome(t *testing.T) {
+	for _, guest := range []bool{false, true} {
+		name := map[bool]string{false: "partner", true: "guest"}[guest]
+		t.Run(name, func(t *testing.T) {
+			alice, bob := newClient(t), newClient(t)
+			alice.register()
+			bob.register()
+			chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+
+			// Bob's node sends the join, then is down for other nodes: the
+			// members decide while it cannot hear them.
+			bob.offline.Store(true)
+			id := bob.sendJoin(alice, chat, "Chat", guest)
+			expect(t, "alice decides", alice.await(id)["reply"], `true`)
+			time.Sleep(500 * time.Millisecond) // the welcome is sent, and refused
+			bob.offline.Store(false)
+
+			expect(t, "bob's join completes", bob.await(id)["reply"], `true`)
+			id = alice.post(chat, "after the join")
+			expect(t, "alice's post", alice.await(id)["reply"], `"0"`)
+			expect(t, "bob reads", bob.read(chat, "count", nil), `"1"`)
+		})
+	}
+}
+
+// A guest whose node accepts connections but never answers (a suspended
+// phone) must not hold up what the host sends to anyone else.
+func TestSilentGuestDoesNotDelayOthers(t *testing.T) {
+	alice, bob, carol := newClient(t), newClient(t), newClient(t)
+	for _, c := range []*client{alice, bob, carol} {
+		c.register()
+	}
+	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+	expect(t, "bob joins as a guest", bob.joinAsGuest(alice, chat, "Chat"), `true`)
+	expect(t, "carol joins as a guest", carol.joinAsGuest(alice, chat, "Chat"), `true`)
+
+	bob.hang.Store(true)
+	for i := range 3 {
+		data, _ := alice.encode(chat, "post", map[string]any{"text": fmt.Sprint("post ", i)})
+		stx := alice.sign(identity.KindCall, chat, map[string]any{"data": data})
+		id := alice.request("POST", "contract_write", chat, "post", stx)
+		start := time.Now()
+		expect(t, "carol hears alice's post", carol.await(id)["reply"], fmt.Sprintf(`"%d"`, i))
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("post %d reached carol after %v", i, d)
+		}
+	}
 }
 
 // publicRead is anyone's read of a public contract: no key, no signature.

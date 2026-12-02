@@ -12,7 +12,7 @@ The complete HTTP interface of an ibc node. For a guided introduction with examp
 - [Contracts](#contracts): `compile`, `encode`, `deploy_contract`, `get_contracts`, `get_contract`
 - [Calling a contract](#calling-a-contract): `contract_write`, `contract_read`
 - [Public contracts](#public-contracts): `set_public`, `public_read`
-- [Membership](#membership): `join_contract`, `leave_contract`, `rotate_key`
+- [Membership](#membership): `join_contract`, `leave_contract`, `rotate_key`, `update_address`
 - [The event stream](#the-event-stream): `/stream`
 - [Node to node](#node-to-node): `a2a_consent`
 - [Objects](#objects): event, contract summary, record
@@ -60,8 +60,8 @@ when the call failed; check the reply itself.
 
 ### Asynchronous calls
 
-`register_agent`, `deploy_contract`, `contract_write`, `join_contract`, `leave_contract` and
-`rotate_key` reply at once with a **request id**: the id of the signed transaction (or
+`register_agent`, `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`,
+`rotate_key` and `update_address` reply at once with a **request id**: the id of the signed transaction (or
 registration), a `0x`-prefixed hex hash. Their outcome arrives later as an
 [event](#the-event-stream) whose `request` field holds that id. Open the stream before you send
 the request.
@@ -81,7 +81,7 @@ and every partner check it. Reads are signed too, as [queries](#queries).
 | Call | Who may make it |
 |---|---|
 | `register_agent`, `register_app`, `revoke_app`, `set_public` | The agent, with its root key |
-| `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`, `rotate_key` | The agent, with its root key |
+| `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`, `rotate_key`, `update_address` | The agent, with its root key |
 | `contract_write`, `deploy_contract`, `join_contract`, `leave_contract` with a query | An app the agent connected, for what the agent lets it do silently: the node signs ([silent transactions](#silent-transactions)) |
 | `set_public` with a query | An app the agent connected and lets make its copies public ([silent transactions](#silent-transactions)) |
 | `contract_read`, `get_contract`, `get_contracts`, the event stream | The agent's root key, or an app the agent connected and lets read |
@@ -113,7 +113,7 @@ const domain = { name: 'ibc', version: '1' };
 const types = {
   Transaction: [
     { name: 'contract',   type: 'string' },   // the contract id; "" for a deploy
-    { name: 'kind',       type: 'string' },   // deploy | call | join | leave | rotate_key
+    { name: 'kind',       type: 'string' },   // deploy | call | join | leave | rotate_key | update_address
     { name: 'agent',      type: 'address' },  // the agent
     { name: 'nonce',      type: 'string' },   // random, to make each transaction unique
     { name: 'body',       type: 'string' },   // JSON text, by kind (below)
@@ -252,6 +252,7 @@ FILE|DIR...`; `ibc source` prints the files as JSON). The bodies, by kind:
 | `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …}` |
 | `leave` | `{}`: the agent leaves. No one removes another: a `member` other than the agent (older clients sent it) makes the transaction invalid |
 | `rotate_key` | `{"node": "<your new node's URL>", "nodeKey": "<its key>"}` |
+| `update_address` | `{"node": "<your node's new URL>"}` |
 
 ### Queries
 
@@ -766,7 +767,7 @@ adds to `X-Forwarded-For`. A public read has a smaller gas limit, see [Limits](#
 
 ## Membership
 
-A contract's partners change through `join`, `leave` and `rotate_key` transactions, which are
+A contract's partners change through `join`, `leave`, `rotate_key` and `update_address` transactions, which are
 ordered like every other transaction. While one is being decided, the contract holds back other
 transactions (see [consensus design](consensus.md#10-membership-changes)). A contract may also take
 [guests](#guests), who are not partners in consensus.
@@ -857,7 +858,8 @@ Then the guest uses the contract through its own node, with the same calls as a 
 the event stream, and `leave_contract`. Its node sends them to a host: the partner it joined through
 first, then the others. In `get_contracts` and `get_contract`, the contract has `"role": "guest"`
 and its `hosts`. A guest's `leave_contract` is always approved, and its node forgets the contract
-at once. A guest cannot `rotate_key`: it leaves and joins again.
+at once. A guest whose node moves to a new URL sends `update_address`; a guest cannot
+`rotate_key`: to move to another node, it leaves and joins again.
 
 ### `leave_contract`
 
@@ -888,6 +890,24 @@ PUT /ibc/app/<agent>?action=rotate_key
 **Reply:** the transaction id. **Event:** `rotate_key` with `reply: true`. The new node receives the
 contract's history from the partners and takes over; the old node stops taking part. Register the
 agent on the new node first.
+
+### `update_address`
+
+Tells a contract's partners that your node, the same node with the same key, has a new URL. Partners
+and guests may send it. Send it to your node, at its new URL.
+
+```
+PUT /ibc/app/<agent>?action=update_address
+{"tx": {"contract": "<contract>", "kind": "update_address", "agent": "<agent>", "nonce": "…",
+        "body": "{\"node\":\"<your node's new URL>\"}"}, "signature": "0x…"}
+```
+
+**Reply:** the transaction id. **Event:** `update_address` with `reply: true`; `false` if the agent
+is neither a partner nor a guest of the contract. It is signed by the root key only: no grant lets the
+node send it. Send one for each contract the agent has a part in, and register the agent again with
+the new URL (`register_agent`), which the node names in the joins and deploys it signs silently.
+Until a partner's update is applied, the others still send to its old URL, so the change can take a
+few seconds.
 
 ## The event stream
 
@@ -990,7 +1010,7 @@ PUT /ibc/app/<agent>/<contract>?action=a2a_consent
 |---|---|
 | `request` | The id of the request this event answers |
 | `contract` | The contract's id, or `null` for `register_agent` |
-| `action` | `register_agent`, `deploy_contract`, `contract_write`, `join` (a member's view of a join), `leave`, `rotate_key`, or `join_contract` (the joining agent's view) |
+| `action` | `register_agent`, `deploy_contract`, `contract_write`, `join` (a member's view of a join), `leave`, `rotate_key`, `update_address`, or `join_contract` (the joining agent's view) |
 | `reply` | The outcome: the function's result for `contract_write` (decoded by the node), `true`/`false` for the others, or an error string |
 | `error` | Set, to the same text as `reply`, when the transaction failed (a revert, out of gas) |
 | `selector`, `revert` | `contract_write` only: the call's function selector, and its revert data if it reverted, hex: what the node decoded `reply` or `error` from |
@@ -1029,7 +1049,7 @@ A transaction as the ledger keeps it.
 | Field | Meaning |
 |---|---|
 | `type` | `TX` |
-| `action` | `deploy_contract`, `contract_write`, `join`, `leave` or `rotate_key` |
+| `action` | `deploy_contract`, `contract_write`, `join`, `leave`, `rotate_key` or `update_address` |
 | `agent` | The signing agent |
 | `contract` | The contract's id |
 | `to`, `data` | For `contract_write`, the call: its target (empty: the root contract) and calldata |
