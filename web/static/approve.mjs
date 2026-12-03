@@ -360,6 +360,19 @@ function sourcePanel(compiled, source, { proposePublic = false, exclude = [], cu
   return { node, choice, asked, included, name, sourceHash: compiled.sourceHash };
 }
 
+/**
+ * A contract of a trust request while its source compiles: its name (as the
+ * app gives it, until the compiler names it) and its code, with a note.
+ */
+function pendingPanel(s) {
+  const name = visibleName(contractName(s.contract) || Object.keys(s.source ?? {})[0] || 'contract').text;
+  const note = el('span', { class: 'hint' }, 'compiling, please wait…');
+  const node = el('details', { class: 'source' },
+    el('summary', {}, el('span', { class: 'name' }, name), note),
+    el('div', {}, el('fieldset', { class: 'plain' }, ...codeToggle(s.source))));
+  return { node, failed: () => { note.textContent = 'could not be compiled'; } };
+}
+
 /** Shows the global options and the contracts' panels under "More details" (title, and a note after it). */
 function showPanels(global, panels, { open = false, title = 'More details', note = '' } = {}) {
   $('#sources').replaceChildren(...global.nodes, ...panels.map((p) => p.node));
@@ -399,12 +412,16 @@ async function showTrust(ibc, identity, host) {
   const name = appName();
   $('#title').textContent = `Do you trust the application ${name ? `${name} ` : ''}on ${origin}?`;
   $('#what').textContent = 'The app asks for your permission to modify your personal digital agent on your behalf.';
-  status($('#status'), 'Reading its code on your node…');
-  const compiled = [];
-  for (const s of request.sources) compiled.push(await ibc.compile(s.source, s.contract ?? ''));
-  status($('#status'), '');
   const app = await siteOf(ibc);
+  // Each source once, by its hash (computed here: no compiler needed).
   const seen = new Set();
+  const sources = request.sources.filter((s) => {
+    const h = sourceHashOf(s.source);
+    return !seen.has(h) && seen.add(h);
+  });
+  // Every contract and its code show at once; each panel fills in as its
+  // source compiles, and Trust waits for them all.
+  const slots = sources.map((s) => pendingPanel(s));
   const panels = [];
   let global = null;
   const count = el('p', { class: 'lead count' });
@@ -420,22 +437,39 @@ async function showTrust(ibc, identity, host) {
       return n + (c.read ? 1 : 0) + c.functions.length + (c.public ? 1 : 0);
     }, 0);
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    count.textContent = `The app asks your permission for ${plural(actions, 'action')} over ${plural(chosen.length, 'contract')}.`;
+    const waiting = slots.length - panels.length;
+    count.textContent = `The app asks your permission for ${plural(actions, 'action')} over ${plural(chosen.length, 'contract')}`
+      + (waiting ? `, and ${plural(waiting, 'more contract')} still compiling.` : '.');
   };
-  request.sources.forEach((s, i) => {
-    if (seen.has(compiled[i].sourceHash)) return;
-    seen.add(compiled[i].sourceHash);
-    panels.push(sourcePanel(compiled[i], s.source, {
-      proposePublic: s.public === true, exclude: s.exclude, current: app.site?.permissions?.[compiled[i].sourceHash],
-      optional: true, onChange: () => refresh(),
-    }));
-  });
   global = globalPanel(app.site, refresh);
   refresh();
-  showPanels(global, panels);
-  if (panels.length === 1) panels[0].node.open = false;
-  $('#approve').textContent = 'Trust';
+  showPanels(global, slots);
+  if (slots.length === 1) slots[0].node.open = false;
+  $('#approve').textContent = 'Working…';
+  $('#approve').disabled = true;
   $('#after').classList.remove('hidden');
+  (async () => {
+    try {
+      for (const [i, s] of sources.entries()) {
+        const compiled = await ibc.compile(s.source, s.contract ?? '');
+        const panel = sourcePanel(compiled, s.source, {
+          proposePublic: s.public === true, exclude: s.exclude, current: app.site?.permissions?.[compiled.sourceHash],
+          optional: true, onChange: () => refresh(),
+        });
+        panel.node.open = slots[i].node.open;
+        slots[i].node.replaceWith(panel.node);
+        slots[i] = panel;
+        panels.push(panel);
+        refresh();
+      }
+      $('#approve').textContent = 'Trust';
+      $('#approve').disabled = false;
+    } catch (err) {
+      for (const slot of slots) slot.failed?.();
+      $('#approve').textContent = 'Trust';
+      status($('#status'), errorText(err), 'bad');
+    }
+  })();
   return async () => {
     const chosen = panels.filter((p) => p.included());
     if (!chosen.length) {

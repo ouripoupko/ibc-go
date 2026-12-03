@@ -158,6 +158,8 @@ async function appClick(appPage, button, { approve = null } = {}) {
       // Keep a passkey made in the popup on the app's page, as the user's phone would.
       if (approve.create) await syncPasskey(popup, appPage);
     }
+    // A trust page compiles its sources after it shows: wait until it is ready.
+    await popup.waitForSelector('#approve:not([disabled])', { timeout: 90000 });
     approve.seen = {
       title: await text(popup, '#title'), what: await text(popup, '#what'),
       permissions: await popup.$eval('#more', (p) => !p.classList.contains('hidden')),
