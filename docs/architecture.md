@@ -62,8 +62,8 @@ execution.Navigator.Submit
 
 1. **The client** builds a transaction (deploy, call, join, leave, rotate_key or update_address),
    with the pointers and the source hash its node gives (`get_frontier`), and has the user sign it
-   with the root key (a passkey, or a key file); or, for a call an app may make silently, the node
-   fills them in and signs it under the user's grant. See
+   with the root key (a passkey, or a key file); or, for a call, deploy, join or leave an app may make
+   silently, the node fills them in and signs it under the user's grant. See
    [the DAG of transactions](keys.md#11-the-dag-of-transactions).
 2. **The dispatcher** checks that the agent in the URL is the signer and hands the transaction to
    the router.
@@ -130,12 +130,13 @@ The dispatcher checks a signature on every call that changes or shows an agent's
   public (above).
 - **Every signature** is checked by one function, `identity.Verify`
   ([`identity/envelope.go`](../identity/envelope.go)): the scheme (secp256k1, P-256 or WebAuthn),
-  and, for a call the node signed, the grant the agent's root signed (its functions, by the selector
-  the calldata starts with; execution also checks its source hash and node). Inside consensus it uses no clock. The dispatcher, the miners and a
+  and, for a transaction the node signed, the grant the agent's root signed: its kind, source hash
+  and node, and for a call its function, by the selector the calldata starts with. Inside consensus it uses no clock. The dispatcher, the miners and a
   joining node's ledger replay all call it. See [Identity and keys](keys.md).
 - **Apps** ([`dispatcher/apps.go`](../dispatcher/apps.go)): the node keeps, per agent and app key,
-  what the user allowed per contract source: reading, and the functions (by signature) the node may
-  call silently, with the grant. The dispatcher answers an app's reads and signs its silent calls accordingly.
+  what the user allowed per contract source (the `apps_by_site` collection): reading, making the
+  copy public, and the calls (by function signature), deploys, joins and leaves the node may sign
+  silently, with their grants. The dispatcher answers an app's reads and signs its silent calls accordingly.
 - **Node-to-node messages** are signed with the sending node's key when they are sent, not when
   they are queued, so the outbox's retries stay fresh ([`consensus/a2a.go`](../consensus/a2a.go)).
   Requests for blocks or the ledger are answered only for the nodes of the contract's members.
@@ -146,7 +147,8 @@ One Pebble database holds everything, under separate key prefixes:
 
 | Prefix | Contents |
 |---|---|
-| `ibc/doc/` | Documents, in the layout of the Python MongoDB: `agents/<agent>` → `contracts/<hash>` → `pda_partners/<pid>`; each contract's `records/<id>` (its transactions' agents and indexes) and `frontier` field; `agent_frontiers/<agent>` (the agent's frontier, what it covers, and a guest's transactions waiting for their hosts) |
+| `ibc/doc/` | Documents, in the layout of the Python MongoDB: `agents/<agent>` → `contracts/<hash>` → `pda_partners/<pid>`; each contract's `records/<id>` (its transactions' agents and indexes) and `frontier` field; `agent_frontiers/<agent>` (the agent's frontier, what it covers, and a guest's transactions waiting for their hosts); `apps_by_site` (the apps each agent connected) |
+| `ibc/gj/` | A guest's joins waiting for their hosts' welcome |
 | `ibc/ledger/` | One ledger per agent and contract, numbered from 1 |
 | `ibc/evm/` | Each contract's EVM world state (trie nodes and code), separately for every agent and contract |
 | `ibc/cm/` | Each miner's consensus state: configuration, blocks, mempool, output progress |

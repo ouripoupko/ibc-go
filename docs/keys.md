@@ -48,6 +48,7 @@ A transaction reaches partners in one of two forms, and they accept nothing else
   | `sourceHash` | The contracts it is for: the hash of their Solidity source, all its files ([source hash](api.md#transactions)) |
   | `kind` | `call`, `deploy`, `join` or `leave` |
   | `function` | For a call: the function, by signature: `post(string)` |
+  | `nonce` | Random, so two grants of the same permission are different |
 
   Every partner checks the grant's signature (`identity.Verify`), that the node signed, and that the
   transaction is what the grant allows: a call whose calldata starts with the function's selector; a
@@ -217,7 +218,7 @@ with it:
    | `call` | `contract`, `method` (a function of the source, by name or signature), `values`, `at` (optional: the contract's address in the agreement; default the root contract) | A transaction, signed by the root: the page shows the function and its values, encodes the call, and signs the calldata |
    | `leave` | `contract` | Leaving the contract, signed by the root |
    | `read` | `contract`, `method`, `values`, `at` | A read, signed by the root |
-   | `join` | `contract`, `source` (files by path), `contractName` (optional, as for a deploy), `memberNode`, `memberAgent`, `guest`, `public`, `exclude` | Joining a contract, of the source shown; and the app's permissions for this source, the first time. The page answers `{request}` (the join's id) once the join is sent, and closes: the outcome reaches the app as a `join_contract` event for that id |
+   | `join` | `contract`, `source` (files by path), `contractName` (optional, as for a deploy), `memberNode`, `memberAgent`, `guest`, `public`, `exclude` | Joining a contract, of the source shown; and the app's permissions for this source, the first time. The page answers `{request, sourceHash}` (the join's id, and its source hash) once the join is sent, and closes: the outcome reaches the app as a `join_contract` event for that id |
 
    `public` (optional, `true` or `false`) is what the app proposes for "Anyone may read this
    contract": the box on the page starts ticked or not, and the user decides. In the app's

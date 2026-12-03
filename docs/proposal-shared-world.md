@@ -15,7 +15,9 @@ reasoning. Where the implementation differs from the proposal below:
   contracts of the source that have it.
 - **Membership defaults stay** (open question 1): the deploy lists the membership functions the root
   contract defines (`membership`), checked on join; for the others, execution applies the defaults
-  (joins accepted, guests and removals refused) without calling anything.
+  (joins accepted, guests refused) without calling anything.
+- **No removals:** a leave is the agent's own, as a join is, so `approve_removal` (below) was
+  dropped. An agent moves to another node with `update_address`.
 
 ## In one paragraph
 

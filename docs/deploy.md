@@ -168,7 +168,7 @@ Check that it answers, from the server itself:
 
 ```sh
 curl -s 'http://127.0.0.1:2611/ibc/app?action=node_info'
-# {"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d"}
+# {"apiVersion":2,"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d","storage":1234567}
 ```
 
 On its first start the node created its key, `/var/lib/ibc/nodekey`. The address above is that

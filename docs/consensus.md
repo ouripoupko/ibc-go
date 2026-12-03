@@ -70,41 +70,43 @@ Agents' keys are described in [Identity and keys](keys.md); in short:
 | Key | Held by | Signs |
 |---|---|---|
 | An agent's **root key** | The agent: a passkey (P-256), or a secp256k1 key file | The agent's registration and transactions, and grants for its node |
-| The **node key** | The node; one per node, created on first start (secp256k1) | Blocks; and calls an agent allows, under the agent's grant |
+| The **node key** | The node; one per node, created on first start (secp256k1) | Blocks; and the calls, deploys, joins and leaves an agent allows, under the agent's grant |
 
 - **The agent id is the root key's address** (`0x…`, 40 hex digits). It is also the agent's
   `msg.sender` in contracts.
-- **Nodes never hold personal keys.** A node signs blocks with its own key, and calls only under an
-  agent's grant, which names the code and the functions.
+- **Nodes never hold personal keys.** A node signs blocks with its own key, and transactions only under
+  an agent's grant, which names the source, the kind and, for a call, the function.
 - **An agent authorizes its node by registering.** The registration names the node and its node key
   and is signed by the agent. Contracts learn a member's node key from the member's deploy or join
-  transaction, which is signed by the member's root key.
+  transaction, which is signed by the member's root key, or by that node under the root's grant.
 - **A node cannot forge an agent's transactions.** It can delay or drop them, and it can misbehave
   in consensus. A misbehaving node is replaced with a `rotate_key` transaction (§10).
 
 ## 4. Transactions
 
-A transaction is signed by the agent's root key, or, for a call the agent allows silently, by its
-node under the agent's grant, as its EIP-712 digest, in an envelope that carries the key and the
+A transaction is signed by the agent's root key, or, for a call, deploy, join or leave the agent
+allows silently, by its node under the agent's grant, as its EIP-712 digest, in an envelope that carries the key and the
 grant. Any partner checks it
 from the block alone, without a clock ([Identity and keys](keys.md#6-the-signature-envelope)).
 
 ```
 domain:  { name: "ibc", version: "1" }
-Transaction {
-  contract: string    the contract id; empty for a deploy
-  kind:     string    deploy | call | join | leave | rotate_key | update_address
-  agent:    address   the signer
-  nonce:    string    random, so equal requests are still different transactions
-  body:     string    JSON, by kind:
-              deploy:     { name, protocol, default_app, profile, node, nodeKey, source,
-                            compiler, contract, code, args, abis, membership }
-              call:       { to, data }   calldata, for the contract at to (none: the root)
-              join:       { node, nodeKey, profile }
-              leave:      { member }
-              rotate_key: { nodeKey }
-              update_address: { node }
+Transaction {                  each layer hashes the one below (keys.md §11)
+  agent, kind, nonce,          kind: deploy | call | join | leave | rotate_key | update_address
+  agentPointers:    bytes32[]  the agent's finalized transactions not yet pointed to
+  contractPointers: bytes32[]  the contract's finalized transactions not yet pointed to
+  contract: Contract { salt, sourceHash, id (empty for a deploy),
+    method: Method   { salt, selector (a call's first 4 bytes of calldata; else empty),
+      data: Data     { salt, body } } }
 }
+body: JSON, by kind:
+  deploy:     { name, protocol, default_app, profile, node, nodeKey, source,
+                compiler, contract, code, args, abis, membership }
+  call:       { to, data }   calldata, for the contract at to (none: the root)
+  join:       { node, nodeKey, profile, guest, host, sourceHash }
+  leave:      { }            (an older client's { member } must be the agent)
+  rotate_key: { node, nodeKey }
+  update_address: { node }
 ```
 
 - The **transaction id** is the EIP-712 digest. A deploy's id is the new contract's id.
@@ -164,7 +166,7 @@ creator are rebuilt in memory on start.
 
 ### Observation summaries
 
-Approval must depend only on the approving block (§11). To compute it exactly and fast, every
+Approval must depend only on the approving block (§12). To compute it exactly and fast, every
 block gets an **observation summary** when it is added:
 
 > summary(b): for each creator *c*, the maximal blocks of *c* that *b* observes. One block
@@ -277,7 +279,8 @@ transactions by members change it.
    after a rotation, stops taking part.
 6. **The new node joins on what the members agree on, not on one member's word.** It waits for f+1
    welcomes (of the members before the change) that agree, so at least one is from a correct
-   member. It then fetches the ledger, first from the member the agent joined through, and keeps
+   member. (The configuration itself is still taken from one welcome:
+   [an open issue](open-issues.md).) It then fetches the ledger, first from the member the agent joined through, and keeps
    the first history that checks: its first record is the deploy whose id is the contract id,
    every record is signed by its agent, its record ids hash to the welcomes' hash, and it replays
    to their state root. If a member gives a fake history, the node takes a correct member's

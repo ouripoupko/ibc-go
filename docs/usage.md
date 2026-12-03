@@ -48,8 +48,9 @@ Two keys sign in your name ([Identity and keys](keys.md) has the design):
 - **Your root key** is your identity. It stays on your device: in the web interface it is a
   *passkey*, kept in your phone's or computer's security hardware. It signs everything you approve:
   your registration, each transaction, and what you let apps do.
-- **Your node's key** belongs to your node. It signs consensus blocks, and the calls you let apps
-  make without asking you, and nothing else: partners refuse anything else it signs in your name.
+- **Your node's key** belongs to your node. It signs consensus blocks, and the calls, deploys, joins
+  and leaves you let apps make without asking you, and nothing else: partners refuse anything else it
+  signs in your name.
 
 From the shell, the `ibc` program keeps the root key in a file instead:
 
@@ -259,7 +260,8 @@ node records at deploy which of them the contract defines.
   Read and Transactions accordingly.
 - **Use `msg.sender` for "me".** A function like `myVote()` or `whoAmI()` lets an agent ask the
   contract about itself.
-- **Decide who may read.** A read's `msg.sender` is whoever signed it, and anyone can sign one. To
+- **Decide who may read.** A read's `msg.sender` is the agent that reads, any partner or guest, each
+  in its own copy (the zero address for a [public](api.md#public-contracts) read). To
   keep something private, check the reader in the `view` function, for example
   `require(isMember[msg.sender], "members only")`. A function without a check is public.
 - **Name your parameters.** Arguments are passed by the names in the ABI, so a parameter called
@@ -368,7 +370,7 @@ const app = await IbcApp.open('https://node.example', { name: 'Chat' });   // th
 
 // On a click (browsers open the node's page only from a click):
 const agent = await app.connect();   // the user signs in (or creates an identity) on their node
-const source = await (await fetch('/Chat.sol')).text();
+const source = { 'Chat.sol': await (await fetch('/Chat.sol')).text() };
 const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });
 // The user approves on their node: the deploy, and what the app may do without asking.
 
@@ -411,10 +413,11 @@ ibc.close();
 ```
 
 [`examples/js/demo.mjs`](../examples/js/demo.mjs) deploys and calls all three examples from
-Node.js, with a WebCrypto key standing in for the passkey. Nothing to install:
+Node.js, with a WebCrypto key standing in for the passkey:
 
 ```sh
-node examples/js/demo.mjs http://localhost:2611
+cd examples/js && npm install       # links ../../js
+node demo.mjs http://localhost:2611
 ```
 
 > **Integers are strings.** Results return every integer as a decimal string (`"15"`), whatever its

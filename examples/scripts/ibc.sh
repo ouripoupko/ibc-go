@@ -34,8 +34,8 @@
 # Example:
 #   ibc.sh newkey && ibc.sh register
 #   C=$(ibc.sh deploy Counter '{"start": 10}')
-#   ibc.sh write "$C" increment '{"amount": 5}'     # -> 15
-#   ibc.sh read "$C" count                          # -> 15
+#   ibc.sh write "$C" increment '{"amount": 5}'     # -> "15"
+#   ibc.sh read "$C" count                          # -> "15"
 set -euo pipefail
 
 IBC_URL=${IBC_URL:-http://localhost:2611}
