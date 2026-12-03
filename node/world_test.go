@@ -35,7 +35,7 @@ func TestWorld(t *testing.T) {
 	// A transaction to the Tally: the event's reply is decoded.
 	add := func(n int) map[string]any {
 		data := calldata(t, "World", "add", map[string]any{"n": n})
-		stx := alice.sign(t, identity.KindCall, cid, map[string]any{"to": tally, "data": data})
+		stx := alice.sign(t, a, identity.KindCall, cid, map[string]any{"to": tally, "data": data})
 		id := call(t, a.URL, "POST", alice.id, "contract_write", cid, "", stx)
 		return ea.waitFor(t, fmt.Sprint(id))
 	}
@@ -64,7 +64,7 @@ func TestWorld(t *testing.T) {
 	if ev := ec.waitFor(t, carol.joinWith(t, c, a, alice, cid, identity.SourceHash(readSource(t, "World")).Hex(), false)); ev["reply"] != false {
 		t.Fatalf("carol, not invited, joins: %v", ev)
 	}
-	invite := alice.sign(t, identity.KindCall, cid, map[string]any{"data": calldata(t, "World", "invite", map[string]any{"who": bob.id})})
+	invite := alice.sign(t, a, identity.KindCall, cid, map[string]any{"data": calldata(t, "World", "invite", map[string]any{"who": bob.id})})
 	if ev := ea.waitFor(t, fmt.Sprint(call(t, a.URL, "POST", alice.id, "contract_write", cid, "", invite))); ev["error"] != nil {
 		t.Fatalf("invite = %v", ev)
 	}

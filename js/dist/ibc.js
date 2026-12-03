@@ -14,7 +14,7 @@
 //   - IbcApp: for an app on another site. It reads and writes silently where
 //     the user allowed it, and otherwise opens the user's node, where the user
 //     approves with the root passkey.
-import { newP256Key, nonce, now, p256Signer, sign, sourceHashOf, toHex, } from './keys.js';
+import { newP256Key, newTransaction, nonce, now, p256Signer, sign, sourceHashOf, toHex, } from './keys.js';
 /**
  * The version of the node's API that this client speaks: its HTTP calls and
  * its approval page's messages. A node answers node_info, and its approval
@@ -176,14 +176,25 @@ export class Ibc {
         }
         return reply;
     }
-    /** Signs a transaction with the root key. body is an object, sent as JSON text. */
-    /** Signs a transaction with the root key. label says what it does, for the page to show while signing. */
+    /**
+     * Signs a transaction with the root key: body is an object, sent as JSON
+     * text; label says what it does, for the page to show while signing. The
+     * pointers and the source hash come from the node (frontier).
+     */
     async sign(kind, contract, body, label) {
         if (!this.root)
             throw new IbcError('no root key to sign with');
-        const tx = { contract, kind, agent: this.agent, nonce: nonce(), body: JSON.stringify(body) };
+        const tx = newTransaction({ contract, kind, agent: this.agent, body: JSON.stringify(body) }, await this.frontier(kind === 'deploy' ? '' : contract));
         const { envelope } = await sign(this.root, 'Transaction', tx, label);
         return { tx, signature: envelope };
+    }
+    /**
+     * What goes in the agent's next transaction in contract (none: a deploy):
+     * the pointers of the DAG of the agent's transactions, and the contract's
+     * source hash. Only the agent may ask: apps never sign transactions.
+     */
+    async frontier(contract = '') {
+        return this.request('GET', 'get_frontier', { contract, auth: await this.query('get_frontier', { contract }) });
     }
     /**
      * Signs a query to the node, with the app key (silently) or else the root.

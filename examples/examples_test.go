@@ -84,12 +84,15 @@ func newClient(t *testing.T) *client {
 	return c
 }
 
-// sign signs a transaction of the user.
+// sign signs a transaction of the user, with the pointers and the source
+// hash its node gives (get_frontier), as the node's page does.
 func (c *client) sign(kind, contract string, body any) identity.SignedTx {
 	c.t.Helper()
 	raw, _ := json.Marshal(body)
+	f := c.frontier(contract)
 	stx, err := identity.SignTx(identity.Transaction{Contract: contract, Kind: kind, Agent: identity.Address(c.key),
-		Nonce: identity.NewNonce(), Body: string(raw)}, c.writer)
+		Nonce: identity.NewNonce(), Body: string(raw), AgentPointers: f.AgentPointers,
+		ContractPointers: f.ContractPointers, SourceHash: f.SourceHash}, c.writer)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -468,6 +471,34 @@ func TestChat(t *testing.T) {
 }
 
 // getContract returns the user's summary of a contract.
+// frontierReply is the node's reply to get_frontier.
+type frontierReply struct {
+	AgentPointers    []ethcommon.Hash `json:"agentPointers"`
+	ContractPointers []ethcommon.Hash `json:"contractPointers"`
+	SourceHash       ethcommon.Hash   `json:"sourceHash"`
+}
+
+// frontier asks the user's node what goes in its next transaction in contract.
+func (c *client) frontier(contract string) frontierReply {
+	c.t.Helper()
+	auth, _ := json.Marshal(c.query(c.writer, identity.Address(c.key), "get_frontier", contract, nil))
+	path := c.agent
+	if contract != "" {
+		path += "/" + contract
+	}
+	resp, err := http.Get(c.url + "/ibc/app/" + path + "?" + url.Values{"action": {"get_frontier"}, "auth": {string(auth)}}.Encode())
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	var f frontierReply
+	if err := json.Unmarshal(data, &f); err != nil {
+		c.t.Fatalf("get_frontier: %v (%s)", err, data)
+	}
+	return f
+}
+
 func (c *client) getContract(contract string) map[string]any {
 	c.t.Helper()
 	auth, _ := json.Marshal(c.query(c.writer, identity.Address(c.key), "get_contract", contract, nil))

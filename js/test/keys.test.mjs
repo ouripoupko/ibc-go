@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   digestOf, addressOf, fromHex, toHex, newP256Key, p256Signer, sign, signBatch, sourceHashOf, merkleTree, merkleRoot, grantsOf,
+  newTransaction,
 } from '../dist/keys.js';
 
 const vectors = JSON.parse(await readFile(new URL('../../identity/testdata/vectors.json', import.meta.url), 'utf8'));
@@ -64,4 +65,23 @@ test('a consent needs a grant for each function, for deploys, for joins and for 
   const grants = grantsOf(consent, '0x57E3339B18e36035656375139A5e66B19dc7D60d');
   assert.deepEqual(grants.map((g) => [g.kind, g.function]), [['call', 'post(string)'], ['deploy', ''], ['join', ''], ['leave', '']]);
   assert.ok(grants.every((g) => g.sourceHash === consent.sourceHash && g.agent === consent.agent && g.nonce));
+});
+
+test('a new transaction takes its layers from its body and the frontier', () => {
+  const agent = '0x2c7536e3605D9C16a7a3D7b1898e529396a65c23';
+  const frontier = { agentPointers: [`0x${'a'.repeat(64)}`], contractPointers: [`0x${'c'.repeat(64)}`], sourceHash: `0x${'5'.repeat(64)}` };
+  const call = newTransaction({ contract: '0xchat', kind: 'call', agent, body: '{"data":"0x7CF5DAB00000"}' }, frontier);
+  assert.equal(call.selector, '0x7cf5dab0');
+  assert.equal(call.sourceHash, frontier.sourceHash);
+  assert.deepEqual([call.agentPointers, call.contractPointers], [frontier.agentPointers, frontier.contractPointers]);
+  assert.notEqual(call.salts.contract, call.salts.data);
+  const source = { 'C.sol': 'contract C {}' };
+  const deploy = newTransaction({ contract: '', kind: 'deploy', agent, body: JSON.stringify({ source }) }, frontier);
+  assert.equal(deploy.sourceHash, sourceHashOf(source));
+  assert.deepEqual(deploy.contractPointers, []);
+  assert.equal(deploy.selector, '');
+  const hash = `0x${'2'.repeat(64)}`;
+  assert.equal(newTransaction({ contract: '0xchat', kind: 'join', agent, body: JSON.stringify({ sourceHash: hash }) }, frontier).sourceHash, hash);
+  assert.throws(() => newTransaction({ contract: '0xchat', kind: 'leave', agent, body: '{}' }, { agentPointers: [], contractPointers: [] }),
+    /no source hash/);
 });

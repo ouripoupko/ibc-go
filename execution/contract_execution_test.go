@@ -407,8 +407,11 @@ func TestDeterminismAcrossPartners(t *testing.T) {
 // key, as consensus hands it to execution.
 func signedRecord(t *testing.T, key *ecdsa.PrivateKey, kind, contractID, body, timestamp string) Record {
 	t.Helper()
-	stx, err := identity.SignTx(identity.Transaction{Contract: contractID, Kind: kind,
-		Agent: identity.Address(key), Nonce: identity.NewNonce(), Body: body}, identity.Secp256k1Signer{Key: key})
+	tx := identity.Transaction{Contract: contractID, Kind: kind, Agent: identity.Address(key), Nonce: identity.NewNonce(), Body: body}
+	if kind != identity.KindJoin && kind != identity.KindDeploy {
+		tx.SourceHash = identity.SourceHash(testSource) // a join's and a deploy's come from the body
+	}
+	stx, err := identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}

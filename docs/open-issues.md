@@ -14,8 +14,13 @@ remove it when it is done or dropped.
 
 ## Not implemented yet
 
-- **The personal ledger** of the ssDA paper: one DAG per agent with same-contract and same-agent
-  pointers, linking an agent's actions across contracts.
+- **Showing a history.** Transactions are layered and form the
+  [DAG of transactions](keys.md#11-the-dag-of-transactions), but nothing yet lets an agent show its
+  history to others layer by layer, or lets them check it: inspecting ledgers, verifiable proofs,
+  comparing histories to catch a forked one.
+- **Frontiers the DAG misses.** A joining agent and a guest send no contract pointers; a guest's node
+  takes its own transactions as finalized when a host reports them; an agent that moves to another
+  node starts there with an empty frontier.
 - **Recovering an identity** whose passkey is lost: future work, through trusted friends.
 - **A native app for the root key.** The root passkey belongs to the node's web address for now.
 - **Contract events.** Logs emitted by contracts are discarded.

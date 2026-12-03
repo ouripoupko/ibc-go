@@ -241,6 +241,9 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 		}
 		return summary, nil
 
+	case route{http.MethodGet, actionGetFrontier}:
+		return d.getFrontier(auth, record)
+
 	case route{http.MethodPut, execution.ActionRegisterAgent}:
 		return d.registerAgent(record, body)
 

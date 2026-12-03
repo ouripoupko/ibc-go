@@ -659,14 +659,17 @@ ARGS=$(jq -c '{abi: (.abi[] | select(.type == "constructor")), values: {start: 1
 BODY=$(jq -cn --arg node $IBC --arg nodeKey $NODE_KEY --arg args "$ARGS" --argjson src "$SRC" --argjson c "$COMPILED" \
   '{name: "my-counter", contract: $c.contract, code: $c.code, args: $args, abis: $c.abis, membership: $c.membership,
     node: $node, nodeKey: $nodeKey, source: $src, compiler: $c.compiler}')
-CONTRACT=$(./ibc sign tx -key $KEY -kind deploy -body "$BODY" |
+# Every transaction carries the pointers and the source hash the node gives (get_frontier).
+frontier() { curl -s -G "$IBC/ibc/app/$ME${1:+/$1}" --data-urlencode action=get_frontier \
+  --data-urlencode "auth=$(./ibc sign query -key $KEY -action get_frontier -contract "$1")"; }
+CONTRACT=$(./ibc sign tx -key $KEY -kind deploy -body "$BODY" -frontier "$(frontier)" |
   curl -s -X PUT "$IBC/ibc/app/$ME?action=deploy_contract" -H 'Content-Type: application/json' -d @- | jq -r .)
 
 # Write: a call transaction, its calldata encoded by the node. The reply is its id; the result
 # appears on the event stream.
 DATA=$(jq -c '{abi: (.abi[] | select(.name == "increment")), values: {amount: 5}}' <<<"$COMPILED" |
   curl -s -X POST "$IBC/ibc/app?action=encode" -H 'Content-Type: application/json' -d @- | jq -r .data)
-./ibc sign tx -key $KEY -kind call -contract $CONTRACT -body "{\"data\": \"$DATA\"}" |
+./ibc sign tx -key $KEY -kind call -contract $CONTRACT -body "{\"data\": \"$DATA\"}" -frontier "$(frontier $CONTRACT)" |
   curl -s -X POST "$IBC/ibc/app/$ME/$CONTRACT?action=contract_write" -H 'Content-Type: application/json' -d @-
 
 # Read: a signed query, by function name; the node encodes and decodes. The reply is the result.

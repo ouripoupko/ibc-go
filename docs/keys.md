@@ -13,6 +13,7 @@ How an agent is identified, who signs what, and how apps act for a user. The API
 - [8. The approval page](#8-the-approval-page)
 - [9. Keys on the command line](#9-keys-on-the-command-line)
 - [10. What to know](#10-what-to-know)
+- [11. The DAG of transactions](#11-the-dag-of-transactions)
 
 ## 1. Two keys
 
@@ -59,6 +60,10 @@ A transaction reaches partners in one of two forms, and they accept nothing else
   The root usually signs many grants at once, with one signature over a Merkle tree of them
   ([section 6](#6-the-signature-envelope)). A partner receives only the grant for the transaction in
   front of it, and the hashes on its path: nothing of the user's other grants.
+
+Partners also check every transaction's place in the
+[DAG of transactions](#11-the-dag-of-transactions): its source hash is the contract's, and its
+pointers fit the contract.
 
 Execution also checks that the agent is a partner or a [guest](consensus.md#11-guests) of the
 contract. A guest's node is recorded when the guest joins, so a guest's grant works the same way:
@@ -257,7 +262,8 @@ when the node says the user must approve.
 ```sh
 ibc key new alice.key                                 # a root key (secp256k1); prints the agent id
 ibc sign registration -key alice.key -node URL -node-key 0x57E3…
-ibc sign tx -key alice.key -kind call -contract ID -body '{"data": "0xd09de08a"}'   # calldata: increment()
+ibc sign tx -key alice.key -kind call -contract ID -body '{"data": "0xd09de08a"}' \
+  -frontier "$FRONTIER"                                # calldata: increment(); FRONTIER: get_frontier's reply
 ibc sign query -key alice.key -action get_contracts
 ibc sign publish -key alice.key -contract ID -public=true   # let anyone read your copy (set_public)
 ```
@@ -275,3 +281,56 @@ The root key file signs everything; `ibc.sh` uses it.
 - **Revoking a grant on other nodes** is not needed: only your node can use it, and your node forgets
   it when you disconnect the app. A grant ends for everyone when you move to another node.
 - **The node's operator** can read everything stored on the node.
+
+## 11. The DAG of transactions
+
+An agent's history is its transactions, in all its contracts. Every transaction links back into it,
+so that the agent has one history it can prove (the personal ledger of the ssDA paper):
+
+- **Agent pointers:** the ids of the agent's finalized transactions, in any contract, that none of
+  its finalized transactions points to yet: the agent's *frontier*.
+- **Contract pointers:** the ids of the contract's finalized transactions that no finalized
+  transaction points to yet: the contract's frontier.
+
+A transaction points to every transaction of its frontiers, so the DAG has no branch left out: when
+transactions were signed at the same time, the next one points to all of them. The pointers name
+only finalized transactions, so a transaction never waits for another, and never points to one that
+may not happen. They may be stale: a transaction signed before the newest ones were finalized points
+to older ones, and that is valid.
+
+A transaction's id is also **layered**, so that the agent can later show it down to one layer and
+keep the rest hidden:
+
+| Layer | Holds | Shows |
+|---|---|---|
+| Transaction (outer) | agent, kind, nonce, pointers, and the hash of the contract layer | that the agent acted, when in its history, and what kind of act |
+| Contract | a salt, the contract's source hash (its type), the contract id, and the hash of the method layer | in which contract, of which type |
+| Method | a salt, the selector of a call's function, and the hash of the data layer | which function |
+| Data | a salt, and the body | the arguments |
+
+Each layer is an EIP-712 struct inside the one above, which holds only its hash. The salts keep a
+hidden layer from being guessed: there are few function selectors and few contract types. The
+agent's signature covers the outer layer, and so every layer under it.
+
+**Who fills it in.** The agent's node keeps both frontiers, and gives them to whoever signs
+([`get_frontier`](api.md#get_frontier)); it fills them in itself in what it signs under a grant.
+The node takes the agent's frontier from the transactions consensus finalizes. For a contract the
+agent is a guest of, it takes them when a host reports them.
+
+**What is checked.** The node checks, before ordering a transaction, what its layers repeat of its
+body: a call's selector, and a deploy's or a join's source hash. Partners check the rest against the
+contract, the same way, from the ordered transactions alone: the source hash is the contract's; every
+contract pointer is a transaction of the contract; no agent pointer is another agent's transaction of
+the contract. A pointer into another contract cannot be checked here. A transaction that fails is
+recorded and changes nothing, and a membership change that fails is refused.
+
+**What it does not do yet.** No tool shows a history to someone else, or checks what is shown:
+the format is laid down first, so that histories have it from the start. Also:
+
+- An agent's node is trusted with its frontier. A corrupt node can leave out a transaction from the
+  agent's pointers; it is caught only when someone compares two of the agent's histories.
+- A joining agent and a guest have no copy of the contract, so their transactions there have no
+  contract pointers.
+- The agent's frontier is on its node. An agent that moves to another node starts there with an
+  empty frontier.
+

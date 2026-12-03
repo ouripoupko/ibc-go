@@ -446,7 +446,8 @@ all three variants with equivocating miners.
 
 ## 14. Not in this version
 
-- The personal two-pointer ledger of the ssDA paper (same-contract and same-agent pointers).
+- Tools to show an agent's history from the [DAG of transactions](keys.md#11-the-dag-of-transactions)
+  to others, layer by layer, and to check what is shown.
 - Recovery of a lost root key through trusted friends, and a native
   app for the root key.
 - A timeout in eventual synchrony, and the asynchronous variant with a shared coin.

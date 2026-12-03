@@ -44,7 +44,7 @@ func newKeys(t *testing.T) keys {
 	}
 	root := WebAuthnSigner{Key: rootKey, RPID: "node.example"}
 	nodeKey, _ := crypto.GenerateKey()
-	codeHash := crypto.Keccak256Hash([]byte("chat code"))
+	codeHash := chatCode
 	k := keys{agent: agent, root: root, nodeKey: nodeKey, codeHash: codeHash}
 	k.node = Secp256k1Signer{Key: nodeKey, Cert: k.grant(t, KindCall, "post(string)")}
 	return k
@@ -62,9 +62,12 @@ func sign(t *testing.T, s KeySigner, digest ethcommon.Hash) Envelope {
 var digest = crypto.Keccak256Hash([]byte("a message"))
 
 // call is a call of the function with this signature, without arguments.
+// chatCode is the source hash of the test contract 0xchat (newKeys's codeHash).
+var chatCode = crypto.Keccak256Hash([]byte("chat code"))
+
 func call(agent ethcommon.Address, signature string) Transaction {
 	return Transaction{Contract: "0xchat", Kind: KindCall, Agent: agent, Nonce: NewNonce(),
-		Body: `{"data":"` + hexutil.Encode(Selector(signature)) + `"}`}
+		Body: `{"data":"` + hexutil.Encode(Selector(signature)) + `"}`, SourceHash: chatCode}
 }
 
 // An address is the keccak256 of the public key's coordinates, for both
@@ -116,8 +119,8 @@ func TestRootSignsTransactions(t *testing.T) {
 	for _, tx := range []Transaction{
 		call(k.agent, "setTopic(string)"),
 		{Kind: KindJoin, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{"node":"n","nodeKey":"0x0000000000000000000000000000000000000001","sourceHash":"0x0000000000000000000000000000000000000000000000000000000000000002"}`},
-		{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{}`},
-		{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{"member":"` + k.agent.Hex() + `"}`}, // as older clients sent it
+		{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{}`, SourceHash: chatCode},
+		{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{"member":"` + k.agent.Hex() + `"}`, SourceHash: chatCode}, // as older clients sent it
 	} {
 		stx, err := SignTx(tx, k.root)
 		if err != nil {
@@ -129,7 +132,7 @@ func TestRootSignsTransactions(t *testing.T) {
 	}
 	// No one removes another member, even with the root key.
 	removal, _ := SignTx(Transaction{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n",
-		Body: `{"member":"0x0000000000000000000000000000000000000001"}`}, k.root)
+		Body: `{"member":"0x0000000000000000000000000000000000000001"}`, SourceHash: chatCode}, k.root)
 	if _, err := removal.Verify(); err == nil || !strings.Contains(err.Error(), "no one removes another") {
 		t.Errorf("a removal: %v", err)
 	}
@@ -241,7 +244,7 @@ func TestNodeDeployJoin(t *testing.T) {
 	fail("a join naming another node", joinTx(k.agent, ethcommon.Address{9}, k.codeHash), node(KindJoin), "another node")
 	fail("a join under a deploy's grant", joinTx(k.agent, me, k.codeHash), node(KindDeploy), "not a join")
 	fail("a call under a join's grant", call(k.agent, "post(string)"), node(KindJoin), "not a call")
-	leave := Transaction{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{}`}
+	leave := Transaction{Kind: KindLeave, Contract: "0xchat", Agent: k.agent, Nonce: "n", Body: `{}`, SourceHash: chatCode}
 	fail("a leave", leave, node(KindJoin), "not a leave")
 }
 
@@ -351,7 +354,7 @@ func TestSignedTxRLP(t *testing.T) {
 	k := newKeys(t)
 	for _, s := range []KeySigner{k.root, k.node} {
 		stx, err := SignTx(Transaction{Contract: "0xchat", Kind: KindCall, Agent: k.agent, Nonce: "n",
-			Body: `{"data":"` + hexutil.Encode(Selector("post(string)")) + `"}`}, s)
+			Body: `{"data":"` + hexutil.Encode(Selector("post(string)")) + `"}`, SourceHash: chatCode}, s)
 		if err != nil {
 			t.Fatal(err)
 		}

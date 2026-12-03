@@ -80,9 +80,14 @@ fail_on_error() {
     fi
 }
 
-# sign KIND CONTRACT BODY_JSON: a transaction signed with the root key.
+# sign KIND CONTRACT BODY_JSON: a transaction signed with the root key, with
+# the pointers and the source hash the node gives (get_frontier).
 sign() {
-    "$IBC_BIN" sign tx -key "$IBC_KEY" -kind "$1" -contract "$2" -body "$3"
+    local path=$AGENT frontier
+    [ -n "$2" ] && path="$AGENT/$2"
+    frontier=$(signed_get "$path" get_frontier "$2")
+    fail_on_message "$frontier"
+    "$IBC_BIN" sign tx -key "$IBC_KEY" -kind "$1" -contract "$2" -body "$3" -frontier "$frontier"
 }
 
 # query ACTION CONTRACT [BODY_JSON] [TARGET]: a query signed with the root key.

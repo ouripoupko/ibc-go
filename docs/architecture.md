@@ -60,9 +60,11 @@ execution.Navigator.Submit
 
 ## The life of a transaction
 
-1. **The client** builds a transaction (deploy, call, join, leave, rotate_key or update_address)
-   and has the user sign it with the root key (a passkey, or a key file); or, for a call an app may
-   make silently, the node signs it under the user's grant.
+1. **The client** builds a transaction (deploy, call, join, leave, rotate_key or update_address),
+   with the pointers and the source hash its node gives (`get_frontier`), and has the user sign it
+   with the root key (a passkey, or a key file); or, for a call an app may make silently, the node
+   fills them in and signs it under the user's grant. See
+   [the DAG of transactions](keys.md#11-the-dag-of-transactions).
 2. **The dispatcher** checks that the agent in the URL is the signer and hands the transaction to
    the router.
 3. **The router** verifies the signature and gives it to the agent's miner of the contract, which
@@ -75,9 +77,12 @@ execution.Navigator.Submit
    order the blocklace with τ (see the [consensus design](consensus.md)).
 5. **`Navigator.Submit`** receives each ordered transaction as a record with its ledger index,
    and appends it to the contract's ledger before it returns. From that point a crash cannot lose
-   it, and a repeated index is ignored.
+   it, and a repeated index is ignored. An agent's own transaction joins the agent's frontier
+   first.
 6. **The contract's goroutine** applies, in order, every ledger record after the contract's
-   *cursor*. Each contract has its own goroutine, so contracts never wait for each other.
+   *cursor*. Each contract has its own goroutine, so contracts never wait for each other. Before a
+   record runs, its pointers and source hash are checked against the contract, and it joins the
+   contract's frontier ([`execution/dag.go`](../execution/dag.go)).
 7. **The outcome** goes to the event stream. Execution also tells the miner how far it got, and how
    membership changes were decided.
 
@@ -141,7 +146,7 @@ One Pebble database holds everything, under separate key prefixes:
 
 | Prefix | Contents |
 |---|---|
-| `ibc/doc/` | Documents, in the layout of the Python MongoDB: `agents/<agent>` → `contracts/<hash>` → `pda_partners/<pid>` |
+| `ibc/doc/` | Documents, in the layout of the Python MongoDB: `agents/<agent>` → `contracts/<hash>` → `pda_partners/<pid>`; each contract's `records/<id>` (its transactions' agents and indexes) and `frontier` field; `agent_frontiers/<agent>` (the agent's frontier, what it covers, and a guest's transactions waiting for their hosts) |
 | `ibc/ledger/` | One ledger per agent and contract, numbered from 1 |
 | `ibc/evm/` | Each contract's EVM world state (trie nodes and code), separately for every agent and contract |
 | `ibc/cm/` | Each miner's consensus state: configuration, blocks, mempool, output progress |

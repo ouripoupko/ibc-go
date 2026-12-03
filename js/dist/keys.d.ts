@@ -8,20 +8,23 @@ export declare const DOMAIN: {
 };
 export declare const TYPES: {
     readonly Transaction: readonly [{
-        readonly name: "contract";
-        readonly type: "string";
+        readonly name: "agent";
+        readonly type: "address";
     }, {
         readonly name: "kind";
         readonly type: "string";
     }, {
-        readonly name: "agent";
-        readonly type: "address";
-    }, {
         readonly name: "nonce";
         readonly type: "string";
     }, {
-        readonly name: "body";
-        readonly type: "string";
+        readonly name: "agentPointers";
+        readonly type: "bytes32[]";
+    }, {
+        readonly name: "contractPointers";
+        readonly type: "bytes32[]";
+    }, {
+        readonly name: "contract";
+        readonly type: "Contract";
     }];
     readonly Registration: readonly [{
         readonly name: "agent";
@@ -146,13 +149,37 @@ export declare const TYPES: {
 };
 /** The name of a signed message type. */
 export type MessageType = keyof typeof TYPES;
-/** The messages, as the node signs and checks them. */
+/**
+ * A transaction, as the node takes it. Its digest (its id) is layered (see
+ * docs/keys.md): agent, kind, nonce and the pointers; then the contract
+ * (sourceHash, id); then the method (selector); then the data (body). Each
+ * hidden layer has a salt. The pointers are the ids of finalized
+ * transactions: the agent's own, and the contract's, that no finalized
+ * transaction pointed to (the node gives them: get_frontier).
+ */
 export interface Transaction {
     contract: string;
     kind: string;
     agent: Address;
     nonce: string;
     body: string;
+    agentPointers: Hex[];
+    contractPointers: Hex[];
+    /** The contract's type: the hash of its source (sourceHashOf). */
+    sourceHash: Hex;
+    /** A call's function selector, as its data starts (0x and 8 hex digits); empty for the other kinds. */
+    selector: string;
+    salts: {
+        contract: Hex;
+        method: Hex;
+        data: Hex;
+    };
+}
+/** What the node gives for an agent's next transaction in a contract (get_frontier). */
+export interface Frontier {
+    agentPointers: Hex[];
+    contractPointers: Hex[];
+    sourceHash?: Hex;
 }
 export interface Registration {
     agent: Address;
@@ -283,6 +310,20 @@ export type Sources = Record<string, string>;
 export declare function sourceHashOf(source: Sources): Hex;
 /** A function signature's selector ("pay(address,uint256)" -> 4 bytes, hex): how calldata starts. */
 export declare const selectorOf: (signature: string) => Hex;
+/** A random salt: 32 bytes, hex. */
+export declare function salt(): Hex;
+/**
+ * A transaction of the agent, with its layers filled: the frontier's
+ * pointers, the source hash (a deploy's and a join's from the body, the
+ * others' from the frontier), a call's selector, random salts and nonce.
+ * body is the JSON text of the kind's body.
+ */
+export declare function newTransaction({ contract, kind, agent, body }: {
+    contract: string;
+    kind: string;
+    agent: Address;
+    body: string;
+}, frontier: Frontier): Transaction;
 /** A random nonce, as hex without 0x. */
 export declare function nonce(): string;
 /** The time in unix seconds, for queries. */

@@ -17,8 +17,8 @@
 
 import {
   type Address, type Envelope, type Hex, type P256Key, type Signer, type Transaction, type Query, type Registration,
-  type Consent, type Grant, type Device, type Publish, type Sources,
-  newP256Key, nonce, now, p256Signer, sign, sourceHashOf, toHex,
+  type Consent, type Grant, type Device, type Publish, type Sources, type Frontier,
+  newP256Key, newTransaction, nonce, now, p256Signer, sign, sourceHashOf, toHex,
 } from './keys.js';
 
 /**
@@ -395,13 +395,26 @@ export class Ibc {
     return reply;
   }
 
-  /** Signs a transaction with the root key. body is an object, sent as JSON text. */
-  /** Signs a transaction with the root key. label says what it does, for the page to show while signing. */
+  /**
+   * Signs a transaction with the root key: body is an object, sent as JSON
+   * text; label says what it does, for the page to show while signing. The
+   * pointers and the source hash come from the node (frontier).
+   */
   async sign(kind: string, contract: string, body: unknown, label?: string): Promise<SignedTx> {
     if (!this.root) throw new IbcError('no root key to sign with');
-    const tx: Transaction = { contract, kind, agent: this.agent, nonce: nonce(), body: JSON.stringify(body) };
+    const tx: Transaction = newTransaction({ contract, kind, agent: this.agent, body: JSON.stringify(body) },
+      await this.frontier(kind === 'deploy' ? '' : contract));
     const { envelope } = await sign(this.root, 'Transaction', tx, label);
     return { tx, signature: envelope };
+  }
+
+  /**
+   * What goes in the agent's next transaction in contract (none: a deploy):
+   * the pointers of the DAG of the agent's transactions, and the contract's
+   * source hash. Only the agent may ask: apps never sign transactions.
+   */
+  async frontier(contract = ''): Promise<Frontier> {
+    return this.request('GET', 'get_frontier', { contract, auth: await this.query('get_frontier', { contract }) });
   }
 
   /**

@@ -13,14 +13,34 @@
 //   - p256Signer: a WebCrypto P-256 key: signs silently (app keys, tools).
 import { keccak_256 } from './vendor/noble-hashes/sha3.js';
 export const DOMAIN = { name: 'ibc', version: '1' };
+// A transaction's layers: each struct holds the hash of the one below, and a
+// salt, so that the agent can show one layer and keep the ones below hidden.
+const LAYERS = {
+    Contract: [
+        { name: 'salt', type: 'bytes32' },
+        { name: 'sourceHash', type: 'bytes32' },
+        { name: 'id', type: 'string' },
+        { name: 'method', type: 'Method' },
+    ],
+    Method: [
+        { name: 'salt', type: 'bytes32' },
+        { name: 'selector', type: 'string' },
+        { name: 'data', type: 'Data' },
+    ],
+    Data: [
+        { name: 'salt', type: 'bytes32' },
+        { name: 'body', type: 'string' },
+    ],
+};
 // The EIP-712 types; they must match the node's (package identity).
 export const TYPES = {
     Transaction: [
-        { name: 'contract', type: 'string' },
-        { name: 'kind', type: 'string' },
         { name: 'agent', type: 'address' },
+        { name: 'kind', type: 'string' },
         { name: 'nonce', type: 'string' },
-        { name: 'body', type: 'string' },
+        { name: 'agentPointers', type: 'bytes32[]' },
+        { name: 'contractPointers', type: 'bytes32[]' },
+        { name: 'contract', type: 'Contract' },
     ],
     Registration: [
         { name: 'agent', type: 'address' },
@@ -136,6 +156,31 @@ function compareBytes(a, b) {
 }
 /** A function signature's selector ("pay(address,uint256)" -> 4 bytes, hex): how calldata starts. */
 export const selectorOf = (signature) => toHex(keccak256(new TextEncoder().encode(signature)).slice(0, 4));
+/** A random salt: 32 bytes, hex. */
+export function salt() {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    return toHex(bytes);
+}
+/**
+ * A transaction of the agent, with its layers filled: the frontier's
+ * pointers, the source hash (a deploy's and a join's from the body, the
+ * others' from the frontier), a call's selector, random salts and nonce.
+ * body is the JSON text of the kind's body.
+ */
+export function newTransaction({ contract, kind, agent, body }, frontier) {
+    const parsed = JSON.parse(body);
+    const sourceHash = kind === 'deploy' ? sourceHashOf(parsed.source ?? {})
+        : kind === 'join' ? parsed.sourceHash : frontier.sourceHash;
+    if (!sourceHash)
+        throw new Error(`no source hash for a ${kind} in contract ${contract}: the node does not know it`);
+    return {
+        contract, kind, agent, nonce: nonce(), body,
+        agentPointers: frontier.agentPointers, contractPointers: kind === 'deploy' ? [] : frontier.contractPointers,
+        sourceHash, selector: kind === 'call' ? (parsed.data ?? '').slice(0, 10).toLowerCase() : '',
+        salts: { contract: salt(), method: salt(), data: salt() },
+    };
+}
 /** A random nonce, as hex without 0x. */
 export function nonce() {
     const bytes = new Uint8Array(16);
@@ -160,8 +205,26 @@ export function addressOf(publicKey) {
         throw new Error('a public key is 65 bytes, uncompressed');
     return checksum(toHex(keccak256(publicKey.slice(1)).slice(12)));
 }
-// EIP-712 digests, for the flat types above.
+// EIP-712 digests, for the types above.
+const STRUCTS = { ...TYPES, ...LAYERS };
+/** A struct's EIP-712 type: its own, then the structs it uses, by name. */
+function encodeType(name) {
+    const deps = new Set();
+    const visit = (n) => {
+        for (const f of STRUCTS[n]) {
+            if (f.type in LAYERS && !deps.has(f.type)) {
+                deps.add(f.type);
+                visit(f.type);
+            }
+        }
+    };
+    visit(name);
+    const one = (n) => `${n}(${STRUCTS[n].map((f) => `${f.type} ${f.name}`).join(',')})`;
+    return [one(name), ...[...deps].sort().map(one)].join('');
+}
 function encodeValue(type, value) {
+    if (type in LAYERS)
+        return hashStruct(type, value);
     switch (type) {
         case 'string': return keccak256(utf8(value));
         case 'bytes': return keccak256(fromHex(value || '0x'));
@@ -176,17 +239,29 @@ function encodeValue(type, value) {
         case 'bytes32': return fromHex(value);
         case 'bool': return encodeValue('uint64', value ? 1 : 0);
         case 'string[]': return keccak256(concat(...value.map((v) => keccak256(utf8(v)))));
+        case 'bytes32[]': return keccak256(concat(...(value ?? []).map((v) => fromHex(v)))); // Go sends none as null
         default: throw new Error(`unsupported EIP-712 type ${type}`);
     }
 }
-function hashStruct(name, fields, message) {
-    const typeString = `${name}(${fields.map((f) => `${f.type} ${f.name}`).join(',')})`;
-    return keccak256(concat(keccak256(utf8(typeString)), ...fields.map((f) => encodeValue(f.type, message[f.name]))));
+function hashStruct(name, message) {
+    return keccak256(concat(keccak256(utf8(encodeType(name))), ...STRUCTS[name].map((f) => encodeValue(f.type, message[f.name]))));
 }
-const domainSeparator = hashStruct('EIP712Domain', [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }], DOMAIN);
+STRUCTS.EIP712Domain = [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }];
+const domainSeparator = hashStruct('EIP712Domain', DOMAIN);
+/** A transaction as its EIP-712 struct: its layers, each inside the one above. */
+function layered(tx) {
+    return {
+        agent: tx.agent, kind: tx.kind, nonce: tx.nonce, agentPointers: tx.agentPointers, contractPointers: tx.contractPointers,
+        contract: {
+            salt: tx.salts.contract, sourceHash: tx.sourceHash, id: tx.contract,
+            method: { salt: tx.salts.method, selector: tx.selector, data: { salt: tx.salts.data, body: tx.body } },
+        },
+    };
+}
 /** The EIP-712 digest of a message of one of TYPES. A transaction's is its id. */
 export function digestOf(type, message) {
-    return keccak256(concat(Uint8Array.of(0x19, 0x01), domainSeparator, hashStruct(type, TYPES[type], message)));
+    const struct = type === 'Transaction' ? layered(message) : message;
+    return keccak256(concat(Uint8Array.of(0x19, 0x01), domainSeparator, hashStruct(type, struct)));
 }
 // Merkle trees: one signature over several messages signs the root of the
 // tree of their digests, and each message travels with its proof. An inner

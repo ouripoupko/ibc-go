@@ -49,12 +49,54 @@ var (
 )
 
 // Transaction is something an agent wants to happen in a contract.
+//
+// Its digest (its id) is layered, so that the agent can later show one
+// layer and keep the ones below it hidden: each layer is an EIP-712 struct
+// that holds the hash of the layer below, and a salt, so that a hidden
+// layer cannot be guessed (see docs/keys.md):
+//
+//	Transaction: agent, kind, nonce, agentPointers, contractPointers, contract
+//	Contract:    salt, sourceHash, id, method
+//	Method:      salt, selector, data
+//	Data:        salt, body
+//
+// The pointers make every agent's transactions a DAG (the ssDA paper's
+// personal ledger): each points to the agent's finalized transactions, and to
+// the contract's, that no finalized transaction pointed to when it was signed.
 type Transaction struct {
 	Contract string            `json:"contract"` // contract id; empty for a deploy
 	Kind     string            `json:"kind"`
 	Agent    ethcommon.Address `json:"agent"`
 	Nonce    string            `json:"nonce"`
 	Body     string            `json:"body"` // JSON, by kind
+	// AgentPointers and ContractPointers are the ids of finalized
+	// transactions: the agent's own, in any contract, and the contract's.
+	AgentPointers    []ethcommon.Hash `json:"agentPointers"`
+	ContractPointers []ethcommon.Hash `json:"contractPointers"`
+	// SourceHash is the contract's type: the SourceHash of its source.
+	SourceHash ethcommon.Hash `json:"sourceHash"`
+	// Selector is a call's function selector (0x and 8 hex digits, as the
+	// call's data starts); empty for the other kinds.
+	Selector string `json:"selector"`
+	Salts    Salts  `json:"salts"`
+}
+
+// Salts are the random salts of a transaction's hidden layers.
+type Salts struct {
+	Contract ethcommon.Hash `json:"contract"`
+	Method   ethcommon.Hash `json:"method"`
+	Data     ethcommon.Hash `json:"data"`
+}
+
+// NewSalts returns random salts.
+func NewSalts() Salts {
+	var s Salts
+	for _, h := range []*ethcommon.Hash{&s.Contract, &s.Method, &s.Data} {
+		if _, err := rand.Read(h[:]); err != nil {
+			panic(err)
+		}
+	}
+	return s
 }
 
 // SignedTx is a transaction with its signature: by the agent's root key, or by its node under a grant.
@@ -106,27 +148,68 @@ func domain() apitypes.TypedDataDomain {
 	return apitypes.TypedDataDomain{Name: DomainName, Version: DomainVersion}
 }
 
-// TypedData returns the transaction as EIP-712 typed data.
+// The EIP-712 types of a transaction's layers.
+var transactionTypes = apitypes.Types{
+	"EIP712Domain": domainType,
+	"Transaction": {
+		{Name: "agent", Type: "address"},
+		{Name: "kind", Type: "string"},
+		{Name: "nonce", Type: "string"},
+		{Name: "agentPointers", Type: "bytes32[]"},
+		{Name: "contractPointers", Type: "bytes32[]"},
+		{Name: "contract", Type: "Contract"},
+	},
+	"Contract": {
+		{Name: "salt", Type: "bytes32"},
+		{Name: "sourceHash", Type: "bytes32"},
+		{Name: "id", Type: "string"},
+		{Name: "method", Type: "Method"},
+	},
+	"Method": {
+		{Name: "salt", Type: "bytes32"},
+		{Name: "selector", Type: "string"},
+		{Name: "data", Type: "Data"},
+	},
+	"Data": {
+		{Name: "salt", Type: "bytes32"},
+		{Name: "body", Type: "string"},
+	},
+}
+
+func hashList(hs []ethcommon.Hash) []any {
+	out := make([]any, len(hs))
+	for i, h := range hs {
+		out[i] = h.Hex()
+	}
+	return out
+}
+
+// TypedData returns the transaction as EIP-712 typed data: its layers, each
+// a struct inside the one above.
 func (t Transaction) TypedData() apitypes.TypedData {
 	return apitypes.TypedData{
-		Types: apitypes.Types{
-			"EIP712Domain": domainType,
-			"Transaction": {
-				{Name: "contract", Type: "string"},
-				{Name: "kind", Type: "string"},
-				{Name: "agent", Type: "address"},
-				{Name: "nonce", Type: "string"},
-				{Name: "body", Type: "string"},
-			},
-		},
+		Types:       transactionTypes,
 		PrimaryType: "Transaction",
 		Domain:      domain(),
 		Message: apitypes.TypedDataMessage{
-			"contract": t.Contract,
-			"kind":     t.Kind,
-			"agent":    t.Agent.Hex(),
-			"nonce":    t.Nonce,
-			"body":     t.Body,
+			"agent":            t.Agent.Hex(),
+			"kind":             t.Kind,
+			"nonce":            t.Nonce,
+			"agentPointers":    hashList(t.AgentPointers),
+			"contractPointers": hashList(t.ContractPointers),
+			"contract": map[string]any{
+				"salt":       t.Salts.Contract.Hex(),
+				"sourceHash": t.SourceHash.Hex(),
+				"id":         t.Contract,
+				"method": map[string]any{
+					"salt":     t.Salts.Method.Hex(),
+					"selector": t.Selector,
+					"data": map[string]any{
+						"salt": t.Salts.Data.Hex(),
+						"body": t.Body,
+					},
+				},
+			},
 		},
 	}
 }
@@ -254,7 +337,64 @@ func (t Transaction) check() error {
 	if b, ok := body.(*LeaveBody); ok && b.Member != (ethcommon.Address{}) && b.Member != t.Agent {
 		return errors.New("an agent only leaves itself: no one removes another member")
 	}
+	return t.checkLayers(body)
+}
+
+// checkLayers checks what a transaction's layers repeat of its body: a call's
+// selector, and the source hash of a deploy or a join. Partners check the
+// rest against the contract (package execution).
+func (t Transaction) checkLayers(body any) error {
+	selector := ""
+	if b, ok := body.(*CallBody); ok {
+		selector = hexutil.Encode(b.Data[:4])
+	}
+	if t.Selector != selector {
+		return fmt.Errorf("the transaction's selector %q is not its call's %q", t.Selector, selector)
+	}
+	switch b := body.(type) {
+	case *DeployBody:
+		if t.SourceHash != SourceHash(b.Source) {
+			return errors.New("the transaction's source hash is not its deploy's")
+		}
+		if len(t.ContractPointers) > 0 {
+			return errors.New("a deploy points to no transaction of its contract: it has none yet")
+		}
+	case *JoinBody:
+		if t.SourceHash != b.SourceHash {
+			return errors.New("the transaction's source hash is not its join's")
+		}
+	}
+	if t.SourceHash == (ethcommon.Hash{}) {
+		return errors.New("the transaction has no source hash")
+	}
 	return nil
+}
+
+// Fill sets what a transaction's layers can take from its body (a call's
+// selector, a deploy's or a join's source hash) where it is unset, and
+// random salts if it has none.
+func (t *Transaction) Fill() {
+	if t.Salts == (Salts{}) {
+		t.Salts = NewSalts()
+	}
+	body, err := t.ParseBody()
+	if err != nil {
+		return
+	}
+	switch b := body.(type) {
+	case *CallBody:
+		if t.Selector == "" {
+			t.Selector = hexutil.Encode(b.Data[:4])
+		}
+	case *DeployBody:
+		if t.SourceHash == (ethcommon.Hash{}) {
+			t.SourceHash = SourceHash(b.Source)
+		}
+	case *JoinBody:
+		if t.SourceHash == (ethcommon.Hash{}) {
+			t.SourceHash = b.SourceHash
+		}
+	}
 }
 
 // Bodies of the transaction kinds.
@@ -433,9 +573,12 @@ func Recover(hash ethcommon.Hash, sig []byte) (ethcommon.Address, error) {
 	return crypto.PubkeyToAddress(*pub), nil
 }
 
-// SignTx signs a transaction (the command line and tests; apps sign in the
-// browser).
+// SignTx signs a transaction (the command line, the node under a grant, and
+// tests; users sign in the browser). It fills the transaction first (Fill);
+// the pointers and the source hash of a call, a leave, a key rotation or an
+// address update are the caller's to set.
 func SignTx(t Transaction, s KeySigner) (SignedTx, error) {
+	t.Fill()
 	hash, err := t.Hash()
 	if err != nil {
 		return SignedTx{}, err

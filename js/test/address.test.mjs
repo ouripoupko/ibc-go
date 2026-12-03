@@ -22,6 +22,10 @@ async function fakeNode() {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       const action = url.searchParams.get('action');
+      if (action === 'get_frontier') {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ agentPointers: [], contractPointers: [], sourceHash: `0x${'5'.repeat(64)}` }));
+        return;
+      }
       node.got = { method: req.method, path: url.pathname, action, body: JSON.parse(body) };
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify('0x1d'));
       const event = { request: '0x1d', contract: '0xc', action, reply: true };

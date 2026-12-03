@@ -21,19 +21,43 @@ export type Address = string;
 
 export const DOMAIN = { name: 'ibc', version: '1' } as const;
 
+/** The structs a transaction's layers are made of (see Transaction). */
+type Layer = 'Contract' | 'Method' | 'Data';
+
 interface Field {
   name: string;
-  type: 'string' | 'address' | 'bytes' | 'uint64' | 'bytes32' | 'bool' | 'string[]';
+  type: 'string' | 'address' | 'bytes' | 'uint64' | 'bytes32' | 'bool' | 'string[]' | 'bytes32[]' | Layer;
 }
+
+// A transaction's layers: each struct holds the hash of the one below, and a
+// salt, so that the agent can show one layer and keep the ones below hidden.
+const LAYERS = {
+  Contract: [
+    { name: 'salt', type: 'bytes32' },
+    { name: 'sourceHash', type: 'bytes32' },
+    { name: 'id', type: 'string' },
+    { name: 'method', type: 'Method' },
+  ],
+  Method: [
+    { name: 'salt', type: 'bytes32' },
+    { name: 'selector', type: 'string' },
+    { name: 'data', type: 'Data' },
+  ],
+  Data: [
+    { name: 'salt', type: 'bytes32' },
+    { name: 'body', type: 'string' },
+  ],
+} as const satisfies Record<Layer, readonly Field[]>;
 
 // The EIP-712 types; they must match the node's (package identity).
 export const TYPES = {
   Transaction: [
-    { name: 'contract', type: 'string' },
-    { name: 'kind', type: 'string' },
     { name: 'agent', type: 'address' },
+    { name: 'kind', type: 'string' },
     { name: 'nonce', type: 'string' },
-    { name: 'body', type: 'string' },
+    { name: 'agentPointers', type: 'bytes32[]' },
+    { name: 'contractPointers', type: 'bytes32[]' },
+    { name: 'contract', type: 'Contract' },
   ],
   Registration: [
     { name: 'agent', type: 'address' },
@@ -90,8 +114,25 @@ export const TYPES = {
 /** The name of a signed message type. */
 export type MessageType = keyof typeof TYPES;
 
-/** The messages, as the node signs and checks them. */
-export interface Transaction { contract: string; kind: string; agent: Address; nonce: string; body: string }
+/**
+ * A transaction, as the node takes it. Its digest (its id) is layered (see
+ * docs/keys.md): agent, kind, nonce and the pointers; then the contract
+ * (sourceHash, id); then the method (selector); then the data (body). Each
+ * hidden layer has a salt. The pointers are the ids of finalized
+ * transactions: the agent's own, and the contract's, that no finalized
+ * transaction pointed to (the node gives them: get_frontier).
+ */
+export interface Transaction {
+  contract: string; kind: string; agent: Address; nonce: string; body: string;
+  agentPointers: Hex[]; contractPointers: Hex[];
+  /** The contract's type: the hash of its source (sourceHashOf). */
+  sourceHash: Hex;
+  /** A call's function selector, as its data starts (0x and 8 hex digits); empty for the other kinds. */
+  selector: string;
+  salts: { contract: Hex; method: Hex; data: Hex };
+}
+/** What the node gives for an agent's next transaction in a contract (get_frontier). */
+export interface Frontier { agentPointers: Hex[]; contractPointers: Hex[]; sourceHash?: Hex }
 export interface Registration { agent: Address; node: string; nodeKey: Address; credential: Hex; nonce: string }
 export interface Query {
   agent: Address; action: string; target: string; contract: string; body: string; time: number; nonce: string;
@@ -247,6 +288,33 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 /** A function signature's selector ("pay(address,uint256)" -> 4 bytes, hex): how calldata starts. */
 export const selectorOf = (signature: string): Hex => toHex(keccak256(new TextEncoder().encode(signature)).slice(0, 4));
 
+/** A random salt: 32 bytes, hex. */
+export function salt(): Hex {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+/**
+ * A transaction of the agent, with its layers filled: the frontier's
+ * pointers, the source hash (a deploy's and a join's from the body, the
+ * others' from the frontier), a call's selector, random salts and nonce.
+ * body is the JSON text of the kind's body.
+ */
+export function newTransaction({ contract, kind, agent, body }:
+  { contract: string; kind: string; agent: Address; body: string }, frontier: Frontier): Transaction {
+  const parsed = JSON.parse(body) as { data?: string; source?: Sources; sourceHash?: Hex };
+  const sourceHash = kind === 'deploy' ? sourceHashOf(parsed.source ?? {})
+    : kind === 'join' ? parsed.sourceHash : frontier.sourceHash;
+  if (!sourceHash) throw new Error(`no source hash for a ${kind} in contract ${contract}: the node does not know it`);
+  return {
+    contract, kind, agent, nonce: nonce(), body,
+    agentPointers: frontier.agentPointers, contractPointers: kind === 'deploy' ? [] : frontier.contractPointers,
+    sourceHash, selector: kind === 'call' ? (parsed.data ?? '').slice(0, 10).toLowerCase() : '',
+    salts: { contract: salt(), method: salt(), data: salt() },
+  };
+}
+
 /** A random nonce, as hex without 0x. */
 export function nonce(): string {
   const bytes = new Uint8Array(16);
@@ -275,9 +343,28 @@ export function addressOf(publicKey: Uint8Array): Address {
   return checksum(toHex(keccak256(publicKey.slice(1)).slice(12)));
 }
 
-// EIP-712 digests, for the flat types above.
+// EIP-712 digests, for the types above.
+
+const STRUCTS: Record<string, readonly Field[]> = { ...TYPES, ...LAYERS };
+
+/** A struct's EIP-712 type: its own, then the structs it uses, by name. */
+function encodeType(name: string): string {
+  const deps = new Set<string>();
+  const visit = (n: string) => {
+    for (const f of STRUCTS[n]) {
+      if (f.type in LAYERS && !deps.has(f.type)) {
+        deps.add(f.type);
+        visit(f.type);
+      }
+    }
+  };
+  visit(name);
+  const one = (n: string) => `${n}(${STRUCTS[n].map((f) => `${f.type} ${f.name}`).join(',')})`;
+  return [one(name), ...[...deps].sort().map(one)].join('');
+}
 
 function encodeValue(type: Field['type'], value: unknown): Uint8Array {
+  if (type in LAYERS) return hashStruct(type, value as Record<string, unknown>);
   switch (type) {
     case 'string': return keccak256(utf8(value as string));
     case 'bytes': return keccak256(fromHex((value as string) || '0x'));
@@ -291,22 +378,33 @@ function encodeValue(type: Field['type'], value: unknown): Uint8Array {
     case 'bytes32': return fromHex(value as string);
     case 'bool': return encodeValue('uint64', value ? 1 : 0);
     case 'string[]': return keccak256(concat(...(value as string[]).map((v) => keccak256(utf8(v)))));
+    case 'bytes32[]': return keccak256(concat(...((value ?? []) as string[]).map((v) => fromHex(v)))); // Go sends none as null
     default: throw new Error(`unsupported EIP-712 type ${type as string}`);
   }
 }
 
-function hashStruct(name: string, fields: readonly Field[], message: Record<string, unknown>): Uint8Array {
-  const typeString = `${name}(${fields.map((f) => `${f.type} ${f.name}`).join(',')})`;
-  return keccak256(concat(keccak256(utf8(typeString)), ...fields.map((f) => encodeValue(f.type, message[f.name]))));
+function hashStruct(name: string, message: Record<string, unknown>): Uint8Array {
+  return keccak256(concat(keccak256(utf8(encodeType(name))), ...STRUCTS[name].map((f) => encodeValue(f.type, message[f.name]))));
 }
 
-const domainSeparator = hashStruct('EIP712Domain',
-  [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }], DOMAIN);
+STRUCTS.EIP712Domain = [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }];
+const domainSeparator = hashStruct('EIP712Domain', DOMAIN);
+
+/** A transaction as its EIP-712 struct: its layers, each inside the one above. */
+function layered(tx: Transaction): Record<string, unknown> {
+  return {
+    agent: tx.agent, kind: tx.kind, nonce: tx.nonce, agentPointers: tx.agentPointers, contractPointers: tx.contractPointers,
+    contract: {
+      salt: tx.salts.contract, sourceHash: tx.sourceHash, id: tx.contract,
+      method: { salt: tx.salts.method, selector: tx.selector, data: { salt: tx.salts.data, body: tx.body } },
+    },
+  };
+}
 
 /** The EIP-712 digest of a message of one of TYPES. A transaction's is its id. */
 export function digestOf<T extends MessageType>(type: T, message: Messages[T]): Uint8Array {
-  return keccak256(concat(Uint8Array.of(0x19, 0x01), domainSeparator,
-    hashStruct(type, TYPES[type], message as unknown as Record<string, unknown>)));
+  const struct = type === 'Transaction' ? layered(message as Transaction) : message as unknown as Record<string, unknown>;
+  return keccak256(concat(Uint8Array.of(0x19, 0x01), domainSeparator, hashStruct(type, struct)));
 }
 
 // Merkle trees: one signature over several messages signs the root of the

@@ -126,6 +126,9 @@ func (r *Router) guestSubmit(agent ethcommon.Address, contract string, e executi
 	default:
 		return "", fmt.Errorf("a guest does not %s: leave, and join again", stx.Tx.Kind)
 	}
+	if err := r.cfg.Execution.ExpectOwn(agent.Hex(), stx); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), guestTimeout)
 	defer cancel()
 	if _, err := r.toHost(ctx, contract, e, map[string]any{"type": "tx", "tx": stx}); err != nil {
@@ -133,7 +136,10 @@ func (r *Router) guestSubmit(agent ethcommon.Address, contract string, e executi
 	}
 	if stx.Tx.Kind == identity.KindLeave {
 		// The guest's node forgets the contract at once; a guest's leave is
-		// always approved.
+		// always approved. It hears of it no more, so it counts it finalized.
+		if err := r.cfg.Execution.ConfirmOwn(agent.Hex(), id); err != nil {
+			return "", err
+		}
 		if err := r.cfg.Execution.RemoveGuest(agent.Hex(), contract); err != nil {
 			return "", err
 		}
@@ -292,6 +298,10 @@ func (r *Router) guestWelcome(agent ethcommon.Address, contract string, msg wire
 		if err := r.cfg.Execution.SetSourceCheck(agent.Hex(), contract, check, reason); err != nil {
 			slog.Error("guest welcome: source check", "contract", contract, "err", err)
 		}
+		// The approved join is finalized: it joins the agent's frontier.
+		if err := r.cfg.Execution.ConfirmOwn(agent.Hex(), ethcommon.HexToHash(p.TxID)); err != nil {
+			slog.Error("guest welcome: agent frontier", "contract", contract, "err", err)
+		}
 		_ = r.deletePending(agent, contract)
 		slog.Info("joined contract as a guest", "contract", contract, "agent", agent.Hex(), "source", check)
 		r.cfg.Publisher.Publish(agent.Hex(), execution.Reply{Request: p.TxID, Contract: &contract,
@@ -361,6 +371,10 @@ func (r *Router) guestEvent(agent ethcommon.Address, contract string, from ethco
 	}
 	reply := *msg.Reply
 	reply.Contract = &contract
+	// A transaction the guest sent is finalized: it joins the agent's frontier.
+	if err := r.cfg.Execution.ConfirmOwn(agent.Hex(), ethcommon.HexToHash(reply.Request)); err != nil {
+		return err
+	}
 	r.cfg.Publisher.Publish(agent.Hex(), reply)
 	return nil
 }

@@ -65,8 +65,12 @@ func (d *Dispatcher) silentWrite(record execution.Record, sq *identity.SignedQue
 	if err != nil {
 		return nil, err
 	}
-	stx, err := identity.SignTx(identity.Transaction{Contract: record.Contract, Kind: identity.KindCall,
-		Agent: ethcommon.HexToAddress(c.agent), Nonce: sq.Query.Nonce, Body: string(raw)}, d.nodeSigner(cert))
+	tx, err := d.pointed(identity.Transaction{Contract: record.Contract, Kind: identity.KindCall,
+		Agent: ethcommon.HexToAddress(c.agent), Nonce: sq.Query.Nonce, Body: string(raw)})
+	if err != nil {
+		return nil, err
+	}
+	stx, err := identity.SignTx(tx, d.nodeSigner(cert))
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +154,12 @@ func (d *Dispatcher) silentDeploy(ctx context.Context, record execution.Record, 
 	if err != nil {
 		return nil, err
 	}
-	stx, err := identity.SignTx(identity.Transaction{Kind: identity.KindDeploy, Agent: ethcommon.HexToAddress(c.agent),
-		Nonce: sq.Query.Nonce, Body: string(raw)}, d.nodeSigner(cert))
+	tx, err := d.pointed(identity.Transaction{Kind: identity.KindDeploy, Agent: ethcommon.HexToAddress(c.agent),
+		Nonce: sq.Query.Nonce, Body: string(raw)})
+	if err != nil {
+		return nil, err
+	}
+	stx, err := identity.SignTx(tx, d.nodeSigner(cert))
 	if err != nil {
 		return nil, err
 	}
@@ -280,8 +288,12 @@ func (d *Dispatcher) silentJoin(ctx context.Context, record execution.Record, sq
 		return nil, err
 	}
 	agent := ethcommon.HexToAddress(c.agent)
-	stx, err := identity.SignTx(identity.Transaction{Contract: record.Contract, Kind: identity.KindJoin, Agent: agent,
-		Nonce: sq.Query.Nonce, Body: string(raw)}, d.nodeSigner(cert))
+	tx, err := d.pointed(identity.Transaction{Contract: record.Contract, Kind: identity.KindJoin, Agent: agent,
+		Nonce: sq.Query.Nonce, Body: string(raw)})
+	if err != nil {
+		return nil, err
+	}
+	stx, err := identity.SignTx(tx, d.nodeSigner(cert))
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +326,12 @@ func (d *Dispatcher) silentLeave(record execution.Record, sq *identity.SignedQue
 	if cert == nil {
 		return nil, fmt.Errorf("leaving this contract %w", errNeedsApproval)
 	}
-	stx, err := identity.SignTx(identity.Transaction{Contract: record.Contract, Kind: identity.KindLeave,
-		Agent: ethcommon.HexToAddress(c.agent), Nonce: sq.Query.Nonce, Body: "{}"}, d.nodeSigner(cert))
+	tx, err := d.pointed(identity.Transaction{Contract: record.Contract, Kind: identity.KindLeave,
+		Agent: ethcommon.HexToAddress(c.agent), Nonce: sq.Query.Nonce, Body: "{}"})
+	if err != nil {
+		return nil, err
+	}
+	stx, err := identity.SignTx(tx, d.nodeSigner(cert))
 	if err != nil {
 		return nil, err
 	}

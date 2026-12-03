@@ -134,6 +134,7 @@ func signCommand(args []string) error {
 		kind := fs.String("kind", "", "deploy, call, join, leave, rotate_key or update_address")
 		contract := fs.String("contract", "", "the contract id (empty for a deploy)")
 		body := fs.String("body", "{}", "the transaction body, JSON")
+		frontier := fs.String("frontier", "", "the node's get_frontier reply, JSON: the pointers and the source hash")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -141,8 +142,19 @@ func signCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		stx, err := identity.SignTx(identity.Transaction{Contract: *contract, Kind: *kind,
-			Agent: agent, Nonce: identity.NewNonce(), Body: *body}, signer)
+		tx := identity.Transaction{Contract: *contract, Kind: *kind, Agent: agent, Nonce: identity.NewNonce(), Body: *body}
+		if *frontier != "" {
+			var f struct {
+				AgentPointers    []ethcommon.Hash `json:"agentPointers"`
+				ContractPointers []ethcommon.Hash `json:"contractPointers"`
+				SourceHash       ethcommon.Hash   `json:"sourceHash"`
+			}
+			if err := json.Unmarshal([]byte(*frontier), &f); err != nil {
+				return fmt.Errorf("-frontier: %w", err)
+			}
+			tx.AgentPointers, tx.ContractPointers, tx.SourceHash = f.AgentPointers, f.ContractPointers, f.SourceHash
+		}
+		stx, err := identity.SignTx(tx, signer)
 		if err != nil {
 			return err
 		}

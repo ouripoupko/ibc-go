@@ -85,6 +85,7 @@ and every partner check it. Reads are signed too, as [queries](#queries).
 | `contract_write`, `deploy_contract`, `join_contract`, `leave_contract` with a query | An app the agent connected, for what the agent lets it do silently: the node signs ([silent transactions](#silent-transactions)) |
 | `set_public` with a query | An app the agent connected and lets make its copies public ([silent transactions](#silent-transactions)) |
 | `contract_read`, `get_contract`, `get_contracts`, the event stream | The agent's root key, or an app the agent connected and lets read |
+| `get_frontier` | The agent (its root key, or its node's own page): apps never sign transactions |
 | `get_apps` | The agent (its root key, or its node's own page) |
 | `node_info`, `is_exist_agent`, `agent_info`, `compile` | Anyone, unsigned |
 | `public_read` | Anyone, unsigned: only a contract the agent made [public](#public-contracts), only its read functions |
@@ -111,11 +112,29 @@ domain and these types:
 ```js
 const domain = { name: 'ibc', version: '1' };
 const types = {
+  // A transaction is four layers, each holding the hash of the one below
+  // (see Transactions, below).
   Transaction: [
-    { name: 'contract',   type: 'string' },   // the contract id; "" for a deploy
-    { name: 'kind',       type: 'string' },   // deploy | call | join | leave | rotate_key | update_address
-    { name: 'agent',      type: 'address' },  // the agent
-    { name: 'nonce',      type: 'string' },   // random, to make each transaction unique
+    { name: 'agent',            type: 'address' },   // the agent
+    { name: 'kind',             type: 'string' },    // deploy | call | join | leave | rotate_key | update_address
+    { name: 'nonce',            type: 'string' },    // random, to make each transaction unique
+    { name: 'agentPointers',    type: 'bytes32[]' }, // ids of the agent's finalized transactions (get_frontier)
+    { name: 'contractPointers', type: 'bytes32[]' }, // ids of the contract's finalized transactions (get_frontier)
+    { name: 'contract',         type: 'Contract' },
+  ],
+  Contract: [
+    { name: 'salt',       type: 'bytes32' },  // random
+    { name: 'sourceHash', type: 'bytes32' },  // the contract's source hash: its type
+    { name: 'id',         type: 'string' },   // the contract id; "" for a deploy
+    { name: 'method',     type: 'Method' },
+  ],
+  Method: [
+    { name: 'salt',       type: 'bytes32' },
+    { name: 'selector',   type: 'string' },   // a call's function selector, "0x7cf5dab0"; "" for the other kinds
+    { name: 'data',       type: 'Data' },
+  ],
+  Data: [
+    { name: 'salt',       type: 'bytes32' },
     { name: 'body',       type: 'string' },   // JSON text, by kind (below)
   ],
   Registration: [
@@ -223,13 +242,36 @@ A signed transaction is sent as:
 ```json
 {
   "tx": {"contract": "0x67bb…", "kind": "call", "agent": "0x86D6…", "nonce": "9f2c…",
-         "body": "{\"method\":\"increment\",\"values\":{\"amount\":5}}"},
+         "body": "{\"data\":\"0x7cf5dab0…\"}",
+         "agentPointers": ["0x5d2c…"], "contractPointers": ["0x91af…", "0x0e47…"],
+         "sourceHash": "0x2dc0…", "selector": "0x7cf5dab0",
+         "salts": {"contract": "0x22…", "method": "0x73…", "data": "0xeb…"}},
   "signature": { "scheme": "webauthn", "key": "0x04…", "sig": "0x…", "…": "…" }
 }
 ```
 
 The **transaction id** is the EIP-712 digest of the transaction, whoever signs it. A deploy's id is
 the new contract's id.
+
+The digest is **layered**: the transaction's outer fields (agent, kind, nonce, pointers), then its
+contract (`sourceHash`, `id`), then its method (`selector`), then its data (`body`). Each layer is
+an EIP-712 struct inside the one above, so the layer above holds only its hash, and each hidden
+layer has a random salt (`salts`). An agent will be able to show a transaction down to one layer,
+and keep the layers below hidden; the tools for it are not built yet.
+
+The **pointers** make the agent's transactions a DAG: `agentPointers` are the ids of the agent's
+finalized transactions, in any contract, and `contractPointers` the ids of the contract's, that no
+finalized transaction pointed to when this one was signed. The node keeps both and gives them, with
+the source hash, to whoever signs ([get_frontier](#get_frontier)). They may be stale: a pointer to
+an older finalized transaction is valid.
+
+The node checks, before ordering a transaction, that its layers repeat its body: a call's
+`selector` is its calldata's first four bytes, and any other kind has none; a deploy's `sourceHash`
+is its source's, and it has no contract pointers; a join's is the one its body names; and every
+transaction has one. Partners check, in order, that the `sourceHash` is the contract's, that every
+contract pointer is a transaction of the contract, and that no agent pointer is another agent's
+transaction of the contract (one to another contract cannot be checked). A transaction that fails is
+recorded and changes nothing; a membership change that fails is refused.
 
 A contract's **source** is its Solidity files, by path: `{"Main.sol": "…", "lib/Util.sol": "…"}`.
 The files import each other by these paths (`import "./lib/Util.sol";` in `Main.sol`), and the
@@ -249,7 +291,7 @@ FILE|DIR...`; `ibc source` prints the files as JSON). The bodies, by kind:
 |---|---|
 | `deploy` | `{"name", "protocol", "default_app", "profile", "node", "nodeKey", "source", "compiler", "contract", "code", "args", "abis", "membership"}`: see [deploy_contract](#deploy_contract) |
 | `call` | `{"to": "0x…", "data": "0x7cf5dab0…"}`: calldata, a function's selector and its ABI-encoded arguments, for the contract at `to` in the agreement (no `to`: the root contract). See [calling a contract](#calling-a-contract) |
-| `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …}` |
+| `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …, "sourceHash": "<the contract's source hash>"}` |
 | `leave` | `{}`: the agent leaves. No one removes another: a `member` other than the agent (older clients sent it) makes the transaction invalid |
 | `rotate_key` | `{"node": "<your new node's URL>", "nodeKey": "<its key>"}` |
 | `update_address` | `{"node": "<your node's new URL>"}` |
@@ -553,7 +595,8 @@ instead, and the node compiles and signs ([silent transactions](#silent-transact
 
 ```
 PUT /ibc/app/<agent>?action=deploy_contract
-{"tx": {"contract": "", "kind": "deploy", "agent": "0x86D6…", "nonce": "…", "body": "<JSON>"}, "signature": <the root key's envelope>}
+{"tx": {"contract": "", "kind": "deploy", "agent": "0x86D6…", "nonce": "…", "body": "<JSON>", <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
 The body:
@@ -608,6 +651,29 @@ contract.
 
 **Reply:** the [contract summary](#contract-summary), or `{}` if the agent has no such contract.
 
+### `get_frontier`
+
+```
+GET /ibc/app/<agent>[/<contract>]?action=get_frontier&auth=<signed query>
+```
+
+What goes in the agent's next transaction in the contract (no contract: a deploy), beyond what it
+asks for. The [query](#queries) is signed by the agent's root key, or by its node's own page.
+
+**Reply:**
+
+```json
+{"agentPointers": ["0x5d2c…"], "contractPointers": ["0x91af…", "0x0e47…"], "sourceHash": "0x2dc0…"}
+```
+
+| Field | Meaning |
+|---|---|
+| `agentPointers` | The agent's frontier on this node: its finalized transactions, in every contract it has here, that none of its finalized transactions points to |
+| `contractPointers` | The frontier of the agent's copy of the contract: its transactions that no valid transaction points to. Empty when the agent has no copy: a deploy, a join, a guest |
+| `sourceHash` | The contract's source hash; absent when the node does not know the contract (a deploy's and a join's come from their bodies) |
+
+The node fills these itself in the transactions it signs under a grant.
+
 ## Calling a contract
 
 An agreement's state holds its root contract and the contracts it creates, at EVM addresses. A call
@@ -628,7 +694,8 @@ the consensus protocol gives.
 ```
 POST /ibc/app/<agent>/<contract>?action=contract_write
 {"tx": {"contract": "<contract>", "kind": "call", "agent": "<agent>", "nonce": "…",
-        "body": "{\"to\":\"0x…\",\"data\":\"0x7cf5dab0…\"}"}, "signature": <the root key's envelope>}
+        "body": "{\"to\":\"0x…\",\"data\":\"0x7cf5dab0…\"}", <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
 The contract in the URL must match the transaction's. The client makes `data` before signing: it
@@ -795,7 +862,8 @@ source hash it expects, and the node signs ([silent transactions](#silent-transa
 PUT /ibc/app/<agent>?action=join_contract
 {
   "tx": {"contract": "<contract>", "kind": "join", "agent": "<agent>", "nonce": "…",
-         "body": "{\"node\":\"<your node's URL>\",\"nodeKey\":\"<your node's key>\",\"profile\":\"\",\"sourceHash\":\"0x…\"}"},
+         "body": "{\"node\":\"<your node's URL>\",\"nodeKey\":\"<your node's key>\",\"profile\":\"\",\"sourceHash\":\"0x…\"}",
+         <pointers, sourceHash, selector, salts>},
   "signature": "0x…",
   "partner": {"address": "<the partner's node URL>", "agent": "<the partner's agent id>"},
   "publish": {"publish": {…}, "signature": <the root key's envelope>}

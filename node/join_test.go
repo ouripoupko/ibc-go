@@ -38,7 +38,7 @@ func (s *lyingSender) Send(ctx context.Context, req common.Request) ([]byte, err
 // if publish, u's choice to make its copy public; it returns the join's id.
 func (u *user) joinWith(t *testing.T, n, memberNode *testNode, member *user, contract string, sourceHash string, publish bool) string {
 	t.Helper()
-	stx := u.sign(t, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "sourceHash": sourceHash})
+	stx := u.sign(t, n, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "sourceHash": sourceHash})
 	body := map[string]any{"tx": stx.Tx, "signature": stx.Signature,
 		"partner": map[string]any{"address": memberNode.URL, "agent": member.id}}
 	if publish {

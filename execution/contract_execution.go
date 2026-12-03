@@ -85,6 +85,7 @@ type ContractExecution struct {
 	ledger      Ledger
 	partnersDB  common.Collection
 	state       *common.State
+	source      ethcommon.Hash // the source's hash, once read (dag.go)
 }
 
 // NewContractExecution creates the execution of contract hashCode for agent
@@ -229,6 +230,18 @@ func (c *ContractExecution) Replay(fn func(Outcome)) error {
 // infrastructure failures; deterministic failures go in Outcome.Err.
 func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) {
 	out := Outcome{Index: index, Record: record}
+	// The transaction's place in the DAG: partners refuse pointers and
+	// layers that do not fit the contract (dag.go).
+	var invalid error
+	if record.Tx != nil && !(record.Action == ActionDeployContract && index == 1) {
+		var err error
+		if invalid, err = c.checkLayers(record); err != nil {
+			return out, err
+		}
+	}
+	if err := c.track(index, record, invalid == nil); err != nil {
+		return out, err
+	}
 	var err error
 	switch record.Action {
 	case ActionDeployContract:
@@ -245,6 +258,11 @@ func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) 
 		} else if !known && record.Tx != nil {
 			out.Result, err = c.state.Advance()
 			out.Err = fmt.Errorf("%s: %w", record.Agent, ErrNotPartner)
+			break
+		}
+		if invalid != nil {
+			out.Result, err = c.state.Advance()
+			out.Err = invalid
 			break
 		}
 		if record.Tx != nil {
@@ -268,7 +286,7 @@ func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) 
 		out.Value = out.Result.Value
 	case ActionJoin, ActionLeave, ActionRotateKey, ActionUpdateAddress:
 		var approved bool
-		approved, out.Result, err = c.decide(record)
+		approved, out.Result, err = c.decide(record, invalid)
 		if err == nil {
 			out.Decision = &approved
 			out.Value = approved
@@ -320,6 +338,8 @@ func (c *ContractExecution) checkGrant(agent string, g *identity.Grant) error {
 // decide applies a membership change (§10 of docs/consensus.md). The root
 // contract decides the changes whose membership function it defines (the
 // deploy lists them); the others get the defaults:
+//   - any change whose pointers or layers do not fit the contract (invalid,
+//     see dag.go) is refused;
 //   - any join whose source hash is not the hash of the contract's source is
 //     refused: the joiner read another source than the contract's;
 //   - join: approve_partner(joiner), called as the joiner; by default,
@@ -335,7 +355,7 @@ func (c *ContractExecution) checkGrant(agent string, g *identity.Grant) error {
 //
 // The decision is stored with the cursor, and the partners collection is
 // updated after it.
-func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
+func (c *ContractExecution) decide(record Record, invalid error) (bool, common.Result, error) {
 	if record.Tx == nil {
 		return false, common.Result{}, fmt.Errorf("%s record without its transaction", record.Action)
 	}
@@ -345,6 +365,10 @@ func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
 	}
 	agent := record.Tx.Tx.Agent
 	id := record.HashCode
+	if invalid != nil {
+		// Pointers or layers that do not fit the contract (dag.go): refused.
+		return c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+	}
 	var approved bool
 	var res common.Result
 	switch b := body.(type) {

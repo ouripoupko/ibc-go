@@ -1,4 +1,4 @@
-import { type Address, type Envelope, type Hex, type P256Key, type Signer, type Transaction, type Query, type Registration, type Consent, type Grant, type Device, type Publish, type Sources } from './keys.js';
+import { type Address, type Envelope, type Hex, type P256Key, type Signer, type Transaction, type Query, type Registration, type Consent, type Grant, type Device, type Publish, type Sources, type Frontier } from './keys.js';
 /**
  * The version of the node's API that this client speaks: its HTTP calls and
  * its approval page's messages. A node answers node_info, and its approval
@@ -256,9 +256,18 @@ export declare class Ibc {
     constructor(url: string, agent: Address);
     /** One request to /ibc/app. Returns the decoded JSON reply. auth is a signed query for the URL. */
     request(verb: string, action: string, { agent, contract, method, body, auth }?: RequestOptions): Promise<any>;
-    /** Signs a transaction with the root key. body is an object, sent as JSON text. */
-    /** Signs a transaction with the root key. label says what it does, for the page to show while signing. */
+    /**
+     * Signs a transaction with the root key: body is an object, sent as JSON
+     * text; label says what it does, for the page to show while signing. The
+     * pointers and the source hash come from the node (frontier).
+     */
     sign(kind: string, contract: string, body: unknown, label?: string): Promise<SignedTx>;
+    /**
+     * What goes in the agent's next transaction in contract (none: a deploy):
+     * the pointers of the DAG of the agent's transactions, and the contract's
+     * source hash. Only the agent may ask: apps never sign transactions.
+     */
+    frontier(contract?: string): Promise<Frontier>;
     /**
      * Signs a query to the node, with the app key (silently) or else the root.
      * A query is accepted once, within a minute of signing.

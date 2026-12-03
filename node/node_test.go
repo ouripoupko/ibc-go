@@ -312,15 +312,25 @@ func getAuth(t *testing.T, base, agent, action, contract, auth string) any {
 	return out
 }
 
-// sign signs a transaction; body is marshalled to the JSON body string.
-func (u *user) sign(t *testing.T, kind, contract string, body any) identity.SignedTx {
+// sign signs a transaction; body is marshalled to the JSON body string. The
+// pointers and the source hash come from u's node n (get_frontier), as the
+// node's page takes them.
+func (u *user) sign(t *testing.T, n *testNode, kind, contract string, body any) identity.SignedTx {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var f struct {
+		AgentPointers    []ethcommon.Hash `json:"agentPointers"`
+		ContractPointers []ethcommon.Hash `json:"contractPointers"`
+		SourceHash       ethcommon.Hash   `json:"sourceHash"`
+	}
+	reply, _ := json.Marshal(u.get(t, n, "get_frontier", contract))
+	_ = json.Unmarshal(reply, &f) // an agent the node does not know gets no pointers
 	stx, err := identity.SignTx(identity.Transaction{Contract: contract, Kind: kind, Agent: u.addr,
-		Nonce: identity.NewNonce(), Body: string(raw)}, u.root)
+		Nonce: identity.NewNonce(), Body: string(raw), AgentPointers: f.AgentPointers,
+		ContractPointers: f.ContractPointers, SourceHash: f.SourceHash}, u.root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +450,7 @@ func (u *user) deploy(t *testing.T, n *testNode, events *stream, name, protocol 
 func (u *user) deployWith(t *testing.T, n *testNode, events *stream, name string, source identity.Sources, protocol string, ctor map[string]any) string {
 	t.Helper()
 	c := readTestdata(t, name)
-	stx := u.sign(t, identity.KindDeploy, "", map[string]any{
+	stx := u.sign(t, n, identity.KindDeploy, "", map[string]any{
 		"name": "my-" + name, "contract": c.key, "protocol": protocol, "default_app": "https://app.example",
 		"profile": "", "code": c.code, "args": c.args(t, ctor), "abis": c.abis, "membership": c.membership,
 		"node": n.URL, "nodeKey": n.NodeKey(), "source": source, "compiler": testCompiler,
@@ -459,7 +469,7 @@ func (u *user) deployWith(t *testing.T, n *testNode, events *stream, name string
 // write sends a call of a Registry function and returns its outcome event.
 func (u *user) write(t *testing.T, n *testNode, events *stream, contract, method string, values map[string]any) map[string]any {
 	t.Helper()
-	stx := u.sign(t, identity.KindCall, contract, callTx(t, method, values))
+	stx := u.sign(t, n, identity.KindCall, contract, callTx(t, method, values))
 	id := call(t, n.URL, "POST", u.id, "contract_write", contract, method, stx)
 	if _, ok := id.(string); !ok {
 		t.Fatalf("contract_write replied %v", id)
@@ -486,7 +496,7 @@ func (u *user) read(t *testing.T, n *testNode, contract, method string, values m
 // contract of the test contract name.
 func (u *user) join(t *testing.T, n, memberNode *testNode, member *user, contract, name string) any {
 	t.Helper()
-	stx := u.sign(t, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "profile": "",
+	stx := u.sign(t, n, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "profile": "",
 		"sourceHash": identity.SourceHash(readSource(t, name)).Hex()})
 	body := map[string]any{"tx": stx.Tx, "signature": stx.Signature,
 		"partner": map[string]any{"address": memberNode.URL, "agent": member.id}}
@@ -527,13 +537,13 @@ func TestClientAPI(t *testing.T) {
 	}
 
 	// A forged transaction and a transaction sent as someone else are refused.
-	forged := alice.sign(t, identity.KindCall, cid, callTx(t, "setValue", map[string]any{"value": 1}))
+	forged := alice.sign(t, a, identity.KindCall, cid, callTx(t, "setValue", map[string]any{"value": 1}))
 	forged.Tx.Nonce = "changed"
 	if got := call(t, a.URL, "POST", alice.id, "contract_write", cid, "setValue", forged); !strings.Contains(fmt.Sprint(got), "signature") {
 		t.Fatalf("forged transaction: %v", got)
 	}
 	mallory := newUser(t)
-	honest := alice.sign(t, identity.KindCall, cid, callTx(t, "setValue", map[string]any{"value": 1}))
+	honest := alice.sign(t, a, identity.KindCall, cid, callTx(t, "setValue", map[string]any{"value": 1}))
 	if got := call(t, a.URL, "POST", mallory.id, "contract_write", cid, "setValue", honest); !strings.Contains(fmt.Sprint(got), "sent as") {
 		t.Fatalf("transaction sent as another agent: %v", got)
 	}
@@ -547,7 +557,7 @@ func TestClientAPI(t *testing.T) {
 	}
 	// An unregistered agent cannot deploy.
 	reg := readTestdata(t, "Registry")
-	deploy := mallory.sign(t, identity.KindDeploy, "", map[string]any{"contract": reg.key, "code": reg.code, "abis": reg.abis,
+	deploy := mallory.sign(t, a, identity.KindDeploy, "", map[string]any{"contract": reg.key, "code": reg.code, "abis": reg.abis,
 		"args": reg.args(t, map[string]any{"initialName": "x", "start": 0}), "node": a.URL, "nodeKey": a.NodeKey(),
 		"source": readSource(t, "Registry"), "compiler": testCompiler})
 	if got := call(t, a.URL, "PUT", mallory.id, "deploy_contract", "", "", deploy); !strings.Contains(fmt.Sprint(got), "unknown agent") {
@@ -769,15 +779,17 @@ func TestApps(t *testing.T) {
 	refused("a function alice did not allow", call(t, a.URL, "POST", alice.id, "contract_write", cid, "setThenFail",
 		appQuery("contract_write", map[string]any{"method": "setThenFail", "values": map[string]any{"value": 1}})), "needs your approval")
 
-	// A node signing under a grant for other code: partners refuse it in
-	// execution (the call is recorded, and changes nothing).
+	// A node signing under a grant for other code: its transaction names
+	// the grant's source, and partners refuse it in execution (the call is
+	// recorded, and changes nothing).
 	otherCode := identity.SourceHash(identity.Sources{"Other.sol": "another source"})
 	wrong, _ := identity.CertifyGrant(identity.Grant{Agent: alice.addr, NodeKey: identity.Address(a.nodeKey),
 		SourceHash: otherCode, Kind: identity.KindCall, Function: "setValue(uint256)", Nonce: "n"}, alice.root)
 	stx, _ := identity.SignTx(identity.Transaction{Contract: cid, Kind: identity.KindCall, Agent: alice.addr, Nonce: "w",
-		Body: `{"data":"` + calldata(t, "Registry", "setValue", map[string]any{"value": 99}) + `"}`}, identity.Secp256k1Signer{Key: a.nodeKey, Cert: wrong})
+		Body: `{"data":"` + calldata(t, "Registry", "setValue", map[string]any{"value": 99}) + `"}`, SourceHash: otherCode},
+		identity.Secp256k1Signer{Key: a.nodeKey, Cert: wrong})
 	wid := call(t, a.URL, "POST", alice.id, "contract_write", cid, "setValue", stx)
-	if ev := ea.waitFor(t, wid); ev["reply"] != "the node's grant does not apply: it is for another source" {
+	if ev := ea.waitFor(t, wid); ev["reply"] != "the transaction's pointers or layers do not fit the contract: its source hash is another contract's" {
 		t.Fatalf("call under a grant for other code = %v", ev)
 	}
 
@@ -1112,7 +1124,7 @@ func TestSilentJoin(t *testing.T) {
 	wrong, _ := identity.CertifyGrant(identity.Grant{Agent: bob.addr, NodeKey: identity.Address(b.nodeKey),
 		SourceHash: other, Kind: identity.KindLeave, Nonce: "n"}, bob.root)
 	stx, _ := identity.SignTx(identity.Transaction{Contract: cid, Kind: identity.KindLeave, Agent: bob.addr, Nonce: "w",
-		Body: `{"member":"` + bob.id + `"}`}, identity.Secp256k1Signer{Key: b.nodeKey, Cert: wrong})
+		Body: `{"member":"` + bob.id + `"}`, SourceHash: other}, identity.Secp256k1Signer{Key: b.nodeKey, Cert: wrong})
 	wid := call(t, b.URL, "PUT", bob.id, "leave_contract", cid, "", stx)
 	if ev := eb.waitFor(t, fmt.Sprint(wid)); ev["reply"] != false {
 		t.Fatalf("leave under a grant for other code = %v", ev)

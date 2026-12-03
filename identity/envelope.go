@@ -187,6 +187,9 @@ func (g Grant) Permits(t Transaction) error {
 	if t.Kind != g.Kind {
 		return fmt.Errorf("the grant lets the node sign a %s, not a %s: it needs the root key", g.Kind, t.Kind)
 	}
+	if t.SourceHash != g.SourceHash {
+		return errors.New("the grant is for another source than the transaction's")
+	}
 	body, err := t.ParseBody()
 	if err != nil {
 		return err

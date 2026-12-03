@@ -14,12 +14,26 @@
       "type": "Transaction",
       "message": {
         "agent": "0x2c7536e3605d9c16a7a3d7b1898e529396a65c23",
-        "body": "{\"code\":\"6080\",\"abi\":[],\"node\":\"http://localhost:2611\",\"nodeKey\":\"0x0000000000000000000000000000000000000001\"}",
-        "contract": "",
-        "kind": "deploy",
-        "nonce": "00112233445566778899aabbccddeeff"
+        "agentPointers": [
+          "0x37d3424576bafb5fd5f9f8e99478f66780477fcd8d71cb2319b37a64a01640db",
+          "0xa2060faa0fc5697bc282c626d908a989dc0d2b79270a5cdc58fbc0ab74c35faf"
+        ],
+        "body": "{\"data\":\"0x7cf5dab00000000000000000000000000000000000000000000000000000000000000005\"}",
+        "contract": "0xchat",
+        "contractPointers": [
+          "0x7c1b16802b304761acd81e033c1db5a9721da4b32959e4a8361983cfacacbbec"
+        ],
+        "kind": "call",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "salts": {
+          "contract": "0x2217acd7ad0f4746f99625a00c7d8d3c7b2cffdf5118f5fc5faca80382fd852f",
+          "data": "0xeb4e81cedb3c5b1e3a5e990a429c6b675d734dd32d7281e0a9a91cf3f228b36d",
+          "method": "0x73820e0e52154d847ba29a8a5e9ea1a1acd353e9aa725d5806c4ab64caea8bce"
+        },
+        "selector": "0x7cf5dab0",
+        "sourceHash": "0x2dc081a8d6d4714c79b5abd2e9b08c3a33b4ef1dcf946ef8b8cf6c495014f47b"
       },
-      "digest": "0x87226137f43f8c410a76fcfbda7f06cb6d8b2f119517fff2b7d53d1cc145c150"
+      "digest": "0x7a2019cb876a904d877568afdba6799f899f1733b8ecf2cca5634578aec6c670"
     },
     {
       "type": "Registration",

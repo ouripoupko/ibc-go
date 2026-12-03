@@ -46,7 +46,7 @@ import {
   pretty, short, sourceHashOf, sourcePaths, showSource, writeFunctions, permissionItems, registerPermission,
   functionOf, functionChecklist, contractName, visibleName, fileNames,
 } from './app.mjs';
-import { API_VERSION, describe, digestOf, nonce, now, signBatch, toHex } from './js/index.js';
+import { API_VERSION, describe, digestOf, newTransaction, nonce, now, signBatch, toHex } from './js/index.js';
 
 const opener = window.opener;
 let origin;
@@ -499,7 +499,7 @@ async function showDeploy(ibc, identity, host) {
     const items = panel
       ? permissionItems(ibc, { app: origin, appKey: request.appKey, sourceHash: compiled.sourceHash, ...panel.choice() })
       : deviceItems(identity, app);
-    const tx = { contract: '', kind: 'deploy', agent: identity.agent, nonce: nonce(), body: JSON.stringify(body) };
+    const tx = newTransaction({ contract: '', kind: 'deploy', agent: identity.agent, body: JSON.stringify(body) }, await ibc.frontier());
     // The contract's id is its deploy transaction's digest: the publish names it before it exists.
     const publish = isPublic() ? [publishItem(ibc, toHex(digestOf('Transaction', tx)), true)] : [];
     const envs = await signBatch(rootSigner(identity), [...items, ...publish, { type: 'Transaction', message: tx, label: describe(`deploy ${name}`, ctor) }]);
@@ -575,10 +575,10 @@ async function showCall(ibc, identity, host) {
   const data = await ibc.encode(f.item, request.values ?? {});
   const app = await siteOf(ibc);
   return async () => {
-    const tx = {
-      contract: request.contract, kind: 'call', agent: identity.agent, nonce: nonce(),
+    const tx = newTransaction({
+      contract: request.contract, kind: 'call', agent: identity.agent,
       body: JSON.stringify(request.at ? { to: request.at, data } : { data }),
-    };
+    }, await ibc.frontier(request.contract));
     const signature = await signWithDevice(ibc, identity, app, { type: 'Transaction', message: tx, label: describe(f.item.name, request.values ?? {}) });
     const event = await ibc.submit('POST', 'contract_write', { contract: request.contract, body: { tx, signature } });
     return { reply: event.reply, ...(event.error ? { error: event.error } : {}) };
@@ -614,7 +614,7 @@ async function showLeave(ibc, identity, host) {
   $('#approve').textContent = 'Leave';
   const app = await siteOf(ibc);
   return async () => {
-    const tx = { contract: c.id, kind: 'leave', agent: identity.agent, nonce: nonce(), body: '{}' };
+    const tx = newTransaction({ contract: c.id, kind: 'leave', agent: identity.agent, body: '{}' }, await ibc.frontier(c.id));
     const signature = await signWithDevice(ibc, identity, app, { type: 'Transaction', message: tx, label: `leave ${name}` });
     const event = await ibc.submit('PUT', 'leave_contract', { body: { tx, signature } });
     return { reply: event.reply, ...(event.error ? { error: event.error } : {}) };
@@ -645,11 +645,11 @@ async function showJoin(ibc, identity, host) {
   const panel = newPermissions(app, compiled, request.source, { guest });
   const isPublic = guest ? () => false : publicForm(); // a guest keeps no copy to show
   return async () => {
-    const tx = {
-      contract: request.contract, kind: 'join', agent: identity.agent, nonce: nonce(),
+    const tx = newTransaction({
+      contract: request.contract, kind: 'join', agent: identity.agent,
       body: JSON.stringify({ node: ibc.url, nodeKey: ibc.nodeKey, profile: '', sourceHash,
         ...(guest ? { guest: true, host: request.memberAgent } : {}) }),
-    };
+    }, await ibc.frontier(request.contract));
     const items = panel
       ? permissionItems(ibc, { app: origin, appKey: request.appKey, sourceHash, ...panel.choice() })
       : deviceItems(identity, app);

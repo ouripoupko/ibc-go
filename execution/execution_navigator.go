@@ -97,6 +97,10 @@ type Navigator struct {
 	quit   chan struct{}
 	wg     sync.WaitGroup
 
+	// The agents' frontiers (dag.go), changed under frontierMu.
+	frontierMu sync.Mutex
+	frontiers  common.Collection
+
 	mu      sync.Mutex
 	closed  bool
 	chains  map[string]*common.BlockChain
@@ -121,11 +125,12 @@ func NewNavigator(cfg Config) *Navigator {
 		cfg.Output = discardOutput{}
 	}
 	return &Navigator{
-		cfg:     cfg,
-		agents:  common.NewKVStore(cfg.DB).Collection(AgentsCollection),
-		quit:    make(chan struct{}),
-		chains:  map[string]*common.BlockChain{},
-		workers: map[workerKey]*worker{},
+		cfg:       cfg,
+		agents:    common.NewKVStore(cfg.DB).Collection(AgentsCollection),
+		frontiers: common.NewKVStore(cfg.DB).Collection(frontiersCollection),
+		quit:      make(chan struct{}),
+		chains:    map[string]*common.BlockChain{},
+		workers:   map[workerKey]*worker{},
 	}
 }
 
@@ -157,6 +162,11 @@ func (n *Navigator) Submit(agent string, record Record) error {
 		}
 	default:
 		return fmt.Errorf("%w %q", ErrUnknownAction, record.Action)
+	}
+	// Finalized: the agent's own transaction joins its frontier. Done first,
+	// as it can be repeated, so that a crash cannot lose it.
+	if err := n.ownRecord(agent, record); err != nil {
+		return err
 	}
 	raw, err := json.Marshal(record)
 	if err != nil {
