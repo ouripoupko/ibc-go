@@ -19,15 +19,57 @@ import (
 // AppsCollection is where a node keeps the apps its agents connected.
 const AppsCollection = "apps_by_site"
 
-// permission is what an agent lets an app do with contracts of one source.
+// permission is what an agent lets an app do with contracts of one source:
+// its consent, and the root's grants that let this node sign for it.
 type permission struct {
-	Read      bool                  `json:"read"`      // read without asking
-	Functions []string              `json:"functions"` // have the node sign these calls without asking
-	Grant     *identity.Certificate `json:"grant,omitempty"`
+	Read      bool     `json:"read"`      // read without asking
+	Public    bool     `json:"public"`    // make the agent's copies of these contracts public, or private, without asking
+	Deploy    bool     `json:"deploy"`    // have the node deploy the source without asking
+	Join      bool     `json:"join"`      // have the node join contracts of the source without asking
+	Leave     bool     `json:"leave"`     // have the node leave these contracts without asking
+	Functions []string `json:"functions"` // have the node sign these calls without asking
+	// Grants are the root's certificates for this node, by what each lets
+	// it sign (grantKey): a call's function signature, "deploy", "join" or
+	// "leave".
+	Grants map[string]*identity.Certificate `json:"grants,omitempty"`
+}
+
+// grantKey is what a grant lets the node sign: a call's function, or the kind.
+func grantKey(kind, function string) string {
+	if kind == identity.KindCall {
+		return function
+	}
+	return kind
+}
+
+// grant returns the certificate for a call of function, a deploy, a join or
+// a leave, if the consent allows it.
+func (p permission) grant(kind, function string) *identity.Certificate {
+	switch kind {
+	case identity.KindCall:
+		if !slices.Contains(p.Functions, function) {
+			return nil
+		}
+	case identity.KindDeploy:
+		if !p.Deploy {
+			return nil
+		}
+	case identity.KindJoin:
+		if !p.Join {
+			return nil
+		}
+	case identity.KindLeave:
+		if !p.Leave {
+			return nil
+		}
+	}
+	return p.Grants[grantKey(kind, function)]
 }
 
 // any reports whether the permission allows anything.
-func (p permission) any() bool { return p.Read || len(p.Functions) > 0 }
+func (p permission) any() bool {
+	return p.Read || len(p.Functions) > 0 || p.Deploy || p.Join || p.Leave || p.Public
+}
 
 // appRecord is an app an agent connected: its site (origin), the keys of the
 // browsers it runs in (its devices), and its permissions by contract source
@@ -126,10 +168,10 @@ func (a *apps) addKeyLocked(r *appRecord, key string) error {
 	return a.write(keyID(r.Agent, key), r.App)
 }
 
-// consent records a consent the agent's root signed, with its grant if it
-// names functions: it replaces the app's permission for that source, and
-// connects the consent's key as a device of the app.
-func (a *apps) consent(c identity.Consent, grant *identity.Certificate) error {
+// consent records a consent the agent's root signed, with the grants for
+// what it lets the node sign: it replaces the app's permission for that
+// source, and connects the consent's key as a device of the app.
+func (a *apps) consent(c identity.Consent, grants map[string]*identity.Certificate) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	agent := c.Agent.Hex()
@@ -143,7 +185,8 @@ func (a *apps) consent(c identity.Consent, grant *identity.Certificate) error {
 	if err := a.addKeyLocked(r, hexutil.Encode(c.AppKey)); err != nil {
 		return err
 	}
-	r.Permissions[c.SourceHash.Hex()] = permission{Read: c.Read, Functions: slices.Clone(c.Functions), Grant: grant}
+	r.Permissions[c.SourceHash.Hex()] = permission{Read: c.Read, Public: c.Public, Deploy: c.Deploy, Join: c.Join, Leave: c.Leave,
+		Functions: slices.Clone(c.Functions), Grants: grants}
 	return a.write(siteID(agent, c.App), r)
 }
 
@@ -210,12 +253,4 @@ func (a *apps) list(agent string) ([]appRecord, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].App < out[j].App })
 	return out, nil
-}
-
-// sameFunctions reports whether two lists name the same functions.
-func sameFunctions(a, b []string) bool {
-	x, y := slices.Clone(a), slices.Clone(b)
-	slices.Sort(x)
-	slices.Sort(y)
-	return slices.Equal(x, y)
 }

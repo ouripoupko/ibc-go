@@ -211,10 +211,16 @@ func (s *sim) fixed(agents ...*simAgent) {
 	}
 }
 
+// simSource is the source hash the simulation's transactions name.
+var simSource = ethcommon.HexToHash("0x5157")
+
 func (s *sim) tx(a *simAgent, kind, body string) identity.SignedTx {
 	a.nonce++
-	stx, err := identity.SignTx(identity.Transaction{Contract: simContract, Kind: kind, Agent: a.addr,
-		Nonce: fmt.Sprint(a.nonce), Body: body}, a.write)
+	tx := identity.Transaction{Contract: simContract, Kind: kind, Agent: a.addr, Nonce: fmt.Sprint(a.nonce), Body: body}
+	if kind != identity.KindJoin {
+		tx.SourceHash = simSource // consensus does not check it: execution does
+	}
+	stx, err := identity.SignTx(tx, a.write)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -499,7 +505,7 @@ func TestMembershipChanges(t *testing.T) {
 		s.check(true)
 		// The first joiner leaves; then a rotate_key.
 		leaver := members[1]
-		s.submit(leaver, leaver, s.tx(leaver, identity.KindLeave, fmt.Sprintf(`{"member":%q}`, leaver.addr.Hex())))
+		s.submit(leaver, leaver, s.tx(leaver, identity.KindLeave, `{}`))
 		s.run(500_000)
 		if leaver.miner.Active() {
 			t.Fatalf("seed %d: leaver still active", seed)

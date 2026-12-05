@@ -20,16 +20,18 @@ const (
 	ActionJoin           = "join"
 	ActionLeave          = "leave"
 	ActionRotateKey      = "rotate_key"
+	ActionUpdateAddress  = "update_address"
 	ActionConsent        = "a2a_consent"
 )
 
 // ActionForKind maps a transaction kind to the action of its record.
 var ActionForKind = map[string]string{
-	identity.KindDeploy:    ActionDeployContract,
-	identity.KindCall:      ActionWrite,
-	identity.KindJoin:      ActionJoin,
-	identity.KindLeave:     ActionLeave,
-	identity.KindRotateKey: ActionRotateKey,
+	identity.KindDeploy:        ActionDeployContract,
+	identity.KindCall:          ActionWrite,
+	identity.KindJoin:          ActionJoin,
+	identity.KindLeave:         ActionLeave,
+	identity.KindRotateKey:     ActionRotateKey,
+	identity.KindUpdateAddress: ActionUpdateAddress,
 }
 
 // Record is a request record: what the dispatcher builds from an HTTP

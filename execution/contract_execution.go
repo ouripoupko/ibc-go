@@ -85,6 +85,7 @@ type ContractExecution struct {
 	ledger      Ledger
 	partnersDB  common.Collection
 	state       *common.State
+	source      ethcommon.Hash // the source's hash, once read (dag.go)
 }
 
 // NewContractExecution creates the execution of contract hashCode for agent
@@ -229,6 +230,18 @@ func (c *ContractExecution) Replay(fn func(Outcome)) error {
 // infrastructure failures; deterministic failures go in Outcome.Err.
 func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) {
 	out := Outcome{Index: index, Record: record}
+	// The transaction's place in the DAG: partners refuse pointers and
+	// layers that do not fit the contract (dag.go).
+	var invalid error
+	if record.Tx != nil && !(record.Action == ActionDeployContract && index == 1) {
+		var err error
+		if invalid, err = c.checkLayers(record); err != nil {
+			return out, err
+		}
+	}
+	if err := c.track(index, record, invalid == nil); err != nil {
+		return out, err
+	}
 	var err error
 	switch record.Action {
 	case ActionDeployContract:
@@ -245,6 +258,11 @@ func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) 
 		} else if !known && record.Tx != nil {
 			out.Result, err = c.state.Advance()
 			out.Err = fmt.Errorf("%s: %w", record.Agent, ErrNotPartner)
+			break
+		}
+		if invalid != nil {
+			out.Result, err = c.state.Advance()
+			out.Err = invalid
 			break
 		}
 		if record.Tx != nil {
@@ -266,9 +284,9 @@ func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) 
 		}
 		out.Result, err = c.state.Call(record.Agent, to, data, record.Timestamp)
 		out.Value = out.Result.Value
-	case ActionJoin, ActionLeave, ActionRotateKey:
+	case ActionJoin, ActionLeave, ActionRotateKey, ActionUpdateAddress:
 		var approved bool
-		approved, out.Result, err = c.decide(record)
+		approved, out.Result, err = c.decide(record, invalid)
 		if err == nil {
 			out.Decision = &approved
 			out.Value = approved
@@ -320,19 +338,24 @@ func (c *ContractExecution) checkGrant(agent string, g *identity.Grant) error {
 // decide applies a membership change (§10 of docs/consensus.md). The root
 // contract decides the changes whose membership function it defines (the
 // deploy lists them); the others get the defaults:
+//   - any change whose pointers or layers do not fit the contract (invalid,
+//     see dag.go) is refused;
 //   - any join whose source hash is not the hash of the contract's source is
 //     refused: the joiner read another source than the contract's;
 //   - join: approve_partner(joiner), called as the joiner; by default,
 //     approved;
 //   - a guest's join: approve_guest(joiner), called as the joiner; by
 //     default, refused;
-//   - leave: always approved for oneself; removing another member calls
-//     approve_removal(member) as the requester; by default, refused;
+//   - leave (the agent's own: no one removes another): approved, unless
+//     the agent's node signed it under a grant that does not fit the
+//     contract (checkGrant);
 //   - rotate_key: approved.
+//   - update_address: approved for a member or a guest of the contract (it
+//     changes only the URL of the agent's node); refused for anyone else.
 //
 // The decision is stored with the cursor, and the partners collection is
 // updated after it.
-func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
+func (c *ContractExecution) decide(record Record, invalid error) (bool, common.Result, error) {
 	if record.Tx == nil {
 		return false, common.Result{}, fmt.Errorf("%s record without its transaction", record.Action)
 	}
@@ -342,6 +365,10 @@ func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
 	}
 	agent := record.Tx.Tx.Agent
 	id := record.HashCode
+	if invalid != nil {
+		// Pointers or layers that do not fit the contract (dag.go): refused.
+		return c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+	}
 	var approved bool
 	var res common.Result
 	switch b := body.(type) {
@@ -366,18 +393,38 @@ func (c *ContractExecution) decide(record Record) (bool, common.Result, error) {
 			err = c.Connect(b.Node, agent.Hex(), b.Profile, b.NodeKey.Hex())
 		}
 	case *identity.LeaveBody:
-		if b.Member == agent {
-			approved, res, err = c.state.Decide(agent.Hex(), "", b.Member, record.Timestamp, id, true)
-		} else {
-			approved, res, err = c.state.Decide(agent.Hex(), identity.ApproveRemoval, b.Member, record.Timestamp, id, false)
+		if b.Member != (ethcommon.Address{}) && b.Member != agent {
+			// No one removes another (consensus refuses it before this).
+			approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+			break
 		}
+		if g := record.Tx.Grant(); g != nil {
+			// Signed by the agent's node: the grant must be for this code
+			// and for the agent's current node here, as for a call.
+			if c.checkGrant(agent.Hex(), g) != nil {
+				approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, false)
+				break
+			}
+		}
+		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, true)
 		if err == nil && approved {
-			err = c.partnersDB.Delete(b.Member.Hex())
+			err = c.partnersDB.Delete(agent.Hex())
 		}
 	case *identity.RotateKeyBody:
 		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, true)
 		if err == nil && approved {
 			err = c.partnersDB.Document(agent.Hex()).Update(map[string]any{"address": b.Node, "nodeKey": b.NodeKey.Hex()})
+		}
+	case *identity.UpdateAddressBody:
+		// Only an agent the contract knows: a stranger's update must not
+		// create a partner.
+		known, herr := c.partnersDB.Has(agent.Hex())
+		if herr != nil {
+			return false, common.Result{}, herr
+		}
+		approved, res, err = c.state.Decide(agent.Hex(), "", agent, record.Timestamp, id, known)
+		if err == nil && approved {
+			err = c.partnersDB.Document(agent.Hex()).Update(map[string]any{"address": b.Node})
 		}
 	default:
 		return false, common.Result{}, fmt.Errorf("%s record with a %T body", record.Action, body)

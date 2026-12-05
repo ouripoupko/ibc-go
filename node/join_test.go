@@ -38,7 +38,7 @@ func (s *lyingSender) Send(ctx context.Context, req common.Request) ([]byte, err
 // if publish, u's choice to make its copy public; it returns the join's id.
 func (u *user) joinWith(t *testing.T, n, memberNode *testNode, member *user, contract string, sourceHash string, publish bool) string {
 	t.Helper()
-	stx := u.sign(t, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "sourceHash": sourceHash})
+	stx := u.sign(t, n, identity.KindJoin, contract, map[string]any{"node": n.URL, "nodeKey": n.NodeKey(), "sourceHash": sourceHash})
 	body := map[string]any{"tx": stx.Tx, "signature": stx.Signature,
 		"partner": map[string]any{"address": memberNode.URL, "agent": member.id}}
 	if publish {
@@ -99,13 +99,13 @@ func TestJoinChecks(t *testing.T) {
 	}
 	// Bob's node applies the history after the join.
 	deadline := time.Now().Add(10 * time.Second)
-	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != json.Number("5") {
+	for bob.read(t, b, cid, "getValue", map[string]any{"who": alice.id}) != "5" {
 		if time.Now().After(deadline) {
 			t.Fatal("bob's node did not apply the history")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := publicRead(t, b, bob.id, cid, "counter", nil); got != json.Number("1") {
+	if got := publicRead(t, b, bob.id, cid, "counter", nil); got != "1" {
 		t.Fatalf("bob's public copy: %v", got)
 	}
 

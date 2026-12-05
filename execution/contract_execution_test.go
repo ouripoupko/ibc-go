@@ -221,7 +221,7 @@ func TestDeployWithConstructorArguments(t *testing.T) {
 	if got := a.view(t, "name", `{}`); got != "registry" {
 		t.Errorf("name = %v, want registry", got)
 	}
-	if got := a.view(t, "counter", `{}`); got != json.Number("7") {
+	if got := a.view(t, "counter", `{}`); got != "7" {
 		t.Errorf("counter = %v, want 7", got)
 	}
 	addr, _ := a.doc.Get(common.KeyEVMAddress)
@@ -255,7 +255,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := decoded(t, registryABIs(t), "setValue", res.Value); v != json.Number("8") {
+	if v := decoded(t, registryABIs(t), "setValue", res.Value); v != "8" {
 		t.Errorf("setValue returned %v, want 8", v)
 	}
 	if res.StateRoot == before {
@@ -269,7 +269,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 	}
 
 	bobAddr := common.AgentAddress(bob)
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, bobAddr.Hex())); got != json.Number("42") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, bobAddr.Hex())); got != "42" {
 		t.Errorf("getValue(bob) = %v, want 42", got)
 	}
 	info, ok := a.view(t, "info", `{}`).([]any)
@@ -280,7 +280,7 @@ func TestWriteCallChangesStateAndRoot(t *testing.T) {
 		t.Errorf("msg.sender = %v, want AgentAddress(bob) = %s", info[3], bobAddr.Hex())
 	}
 	wantTime, _ := common.ParseTimestamp(ts)
-	if info[2] != json.Number(fmt.Sprint(wantTime)) {
+	if info[2] != fmt.Sprint(wantTime) {
 		t.Errorf("block.timestamp = %v, want %d", info[2], wantTime)
 	}
 	if n := len(a.ledger.All()); n != 2 {
@@ -298,7 +298,7 @@ func TestViewCallChangesNothing(t *testing.T) {
 	doc := a.doc.Snapshot()
 	records := len(a.ledger.All())
 
-	if got := a.view(t, "counter", `{}`); got != json.Number("8") {
+	if got := a.view(t, "counter", `{}`); got != "8" {
 		t.Errorf("counter = %v, want 8", got)
 	}
 	// Even a state-changing function, run as a read, changes nothing.
@@ -312,10 +312,10 @@ func TestViewCallChangesNothing(t *testing.T) {
 	if !reflect.DeepEqual(a.doc.Snapshot(), doc) {
 		t.Errorf("document changed: %v -> %v", doc, a.doc.Snapshot())
 	}
-	if got := a.view(t, "counter", `{}`); got != json.Number("8") {
+	if got := a.view(t, "counter", `{}`); got != "8" {
 		t.Errorf("counter after views = %v, want 8", got)
 	}
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != json.Number("1") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != "1" {
 		t.Errorf("getValue(bob) = %v, want 1", got)
 	}
 	if n := len(a.ledger.All()); n != records {
@@ -346,7 +346,7 @@ func TestRevertRollsBackEverything(t *testing.T) {
 	if got := a.view(t, "info", `{}`); fmt.Sprint(got) != fmt.Sprint(info) {
 		t.Errorf("state changed after revert: %v -> %v", info, got)
 	}
-	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != json.Number("5") {
+	if got := a.view(t, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())); got != "5" {
 		t.Errorf("getValue(bob) = %v, want 5", got)
 	}
 	// The record was logged, so the block number still advances.
@@ -407,8 +407,11 @@ func TestDeterminismAcrossPartners(t *testing.T) {
 // key, as consensus hands it to execution.
 func signedRecord(t *testing.T, key *ecdsa.PrivateKey, kind, contractID, body, timestamp string) Record {
 	t.Helper()
-	stx, err := identity.SignTx(identity.Transaction{Contract: contractID, Kind: kind,
-		Agent: identity.Address(key), Nonce: identity.NewNonce(), Body: body}, identity.Secp256k1Signer{Key: key})
+	tx := identity.Transaction{Contract: contractID, Kind: kind, Agent: identity.Address(key), Nonce: identity.NewNonce(), Body: body}
+	if kind != identity.KindJoin && kind != identity.KindDeploy {
+		tx.SourceHash = identity.SourceHash(testSource) // a join's and a deploy's come from the body
+	}
+	stx, err := identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,8 +457,8 @@ func joinBody(key *ecdsa.PrivateKey) string {
 	return fmt.Sprintf(`{"node":"http://node.example","nodeKey":%q,"profile":"p","sourceHash":%q}`, identity.Address(key).Hex(), testSourceHash)
 }
 
-// A contract without approve_partner and approve_removal: joins are
-// approved, leaving oneself is approved, removing others is refused.
+// A contract without approve_partner: joins are approved, leaving oneself is
+// approved, and no one removes another.
 func TestMembershipDecisionsByDefault(t *testing.T) {
 	a := newAgent(t, alice)
 	carol := newKey(t)
@@ -473,10 +476,11 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatalf("stored decision = %v, %v", approved, known)
 	}
 
-	removal := signedRecord(t, carol, identity.KindLeave, contract,
-		fmt.Sprintf(`{"member":%q}`, common.AgentAddress(alice).Hex()), ts)
-	if out := a.apply(t, removal); out.Decision == nil || *out.Decision {
-		t.Fatalf("removing another member without approve_removal: %+v", out)
+	// A removal of another member is not a valid transaction.
+	removal, _ := identity.SignTx(identity.Transaction{Kind: identity.KindLeave, Contract: contract, Agent: identity.Address(carol),
+		Nonce: "r", Body: fmt.Sprintf(`{"member":%q}`, common.AgentAddress(alice).Hex())}, identity.Secp256k1Signer{Key: carol})
+	if _, err := removal.Verify(); err == nil {
+		t.Fatal("a removal of another member was accepted")
 	}
 
 	newNode := newKey(t)
@@ -490,8 +494,7 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatalf("partner after rotation = %v", p)
 	}
 
-	leave := signedRecord(t, carol, identity.KindLeave, contract,
-		fmt.Sprintf(`{"member":%q}`, identity.Address(carol).Hex()), ts)
+	leave := signedRecord(t, carol, identity.KindLeave, contract, `{}`, ts)
 	if out := a.apply(t, leave); out.Decision == nil || !*out.Decision {
 		t.Fatalf("leave outcome = %+v", out)
 	}
@@ -499,12 +502,63 @@ func TestMembershipDecisionsByDefault(t *testing.T) {
 		t.Fatal("carol is still a partner after leaving")
 	}
 	// Decisions do not touch the EVM state, but each advances the cursor.
-	if bn, _ := a.doc.Get(common.KeyBlockNumber); bn != uint64(5) {
-		t.Fatalf("block_number = %v, want 5", bn)
+	if bn, _ := a.doc.Get(common.KeyBlockNumber); bn != uint64(4) {
+		t.Fatalf("block_number = %v, want 4", bn)
 	}
 }
 
-// The Club contract decides: only invited agents join, only the owner removes.
+// An address update changes only the URL of a known agent's node; a
+// stranger's is refused and leaves no partner behind.
+func TestUpdateAddress(t *testing.T) {
+	a := newAgent(t, alice)
+	carol, stranger := newKey(t), newKey(t)
+	partners := a.doc.GetSubCollection(PartnersCollection)
+	ts := "20240102030500000000"
+	nodeKey := newKey(t)
+	if out := a.apply(t, signedRecord(t, carol, identity.KindJoin, contract, joinBody(nodeKey), ts)); out.Decision == nil || !*out.Decision {
+		t.Fatalf("join outcome = %+v", out)
+	}
+
+	update := signedRecord(t, carol, identity.KindUpdateAddress, contract, `{"node":"http://moved.example"}`, ts)
+	if out := a.apply(t, update); out.Decision == nil || !*out.Decision || out.Value != true {
+		t.Fatalf("update outcome = %+v", out)
+	}
+	p, _ := partners.Document(identity.Address(carol).Hex()).Fields()
+	if p["address"] != "http://moved.example" || p["nodeKey"] != identity.Address(nodeKey).Hex() || p["profile"] != "p" {
+		t.Fatalf("partner after the update = %v", p)
+	}
+
+	refused := signedRecord(t, stranger, identity.KindUpdateAddress, contract, `{"node":"http://evil.example"}`, ts)
+	if out := a.apply(t, refused); out.Decision == nil || *out.Decision {
+		t.Fatalf("a stranger's update outcome = %+v", out)
+	}
+	if ok, _ := partners.Has(identity.Address(stranger).Hex()); ok {
+		t.Fatal("a stranger's update made it a partner")
+	}
+}
+
+// The body names a node and nothing else; a node may not sign it.
+func TestUpdateAddressBody(t *testing.T) {
+	key := newKey(t)
+	tx := identity.Transaction{Kind: identity.KindUpdateAddress, Contract: contract, Agent: identity.Address(key), Nonce: "n", Body: `{}`}
+	stx, _ := identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
+	if _, err := stx.Verify(); err == nil {
+		t.Fatal("an update without a node was accepted")
+	}
+	tx.Contract = ""
+	tx.Body = `{"node":"http://moved.example"}`
+	stx, _ = identity.SignTx(tx, identity.Secp256k1Signer{Key: key})
+	if _, err := stx.Verify(); err == nil {
+		t.Fatal("an update without a contract was accepted")
+	}
+	g := identity.Grant{Agent: identity.Address(key), NodeKey: identity.Address(newKey(t)), SourceHash: ethcommon.HexToHash(testSourceHash),
+		Kind: identity.KindUpdateAddress, Nonce: "n"}
+	if err := identity.VerifyGrant(&identity.Certificate{Grant: g}); err == nil || !strings.Contains(err.Error(), "update_address") {
+		t.Fatal("a grant for an address update was accepted")
+	}
+}
+
+// The Club contract decides: only invited agents join.
 func TestMembershipPolicies(t *testing.T) {
 	owner, bob, carol := newKey(t), newKey(t), newKey(t)
 	bin, _ := os.ReadFile("../testdata/Club.bin")
@@ -512,7 +566,7 @@ func TestMembershipPolicies(t *testing.T) {
 	doc := common.NewMemoryDocument(map[string]any{
 		common.KeyPID: identity.Address(owner).Hex(), common.KeyAddress: "http://owner.example",
 		common.KeyCode: strings.TrimSpace(string(bin)), KeySource: testSource,
-		common.KeyMembership: []any{identity.ApprovePartner, identity.ApproveRemoval},
+		common.KeyMembership: []any{identity.ApprovePartner},
 	})
 	a := &agent{me: alice, doc: doc, db: rawdb.NewMemoryDatabase(), ledger: &MemoryLedger{}}
 	a.exec = NewContractExecution(a.doc, contract, alice, a.db, a.ledger)
@@ -536,17 +590,6 @@ func TestMembershipPolicies(t *testing.T) {
 			t.Errorf("%s joins: %+v, want %v", tc.name, out, tc.want)
 		}
 	}
-	remove := func(by, member *ecdsa.PrivateKey) bool {
-		out := a.apply(t, signedRecord(t, by, identity.KindLeave, contract,
-			fmt.Sprintf(`{"member":%q}`, identity.Address(member).Hex()), ts))
-		return out.Decision != nil && *out.Decision
-	}
-	if remove(bob, owner) {
-		t.Error("bob removed the owner")
-	}
-	if !remove(owner, bob) {
-		t.Error("the owner could not remove bob")
-	}
 }
 
 func TestReloadAfterRestart(t *testing.T) {
@@ -564,7 +607,7 @@ func TestReloadAfterRestart(t *testing.T) {
 		t.Fatalf("root after reload = %s, want %s", reloaded.State().Root(), root)
 	}
 	res, err := reloaded.Call(viewRecord(t, alice, "counter", `{}`), false)
-	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != json.Number("8") {
+	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != "8" {
 		t.Fatalf("counter after reload = %v, %v; want 8 (constructor must not rerun)", res.Value, err)
 	}
 }
@@ -584,7 +627,7 @@ func TestContractsDoNotShareState(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := c2.Call(viewRecord(t, bob, "counter", `{}`), false)
-	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != json.Number("7") {
+	if err != nil || decoded(t, registryABIs(t), "counter", res.Value) != "7" {
 		t.Fatalf("contract-2 counter = %v, %v; want 7", res.Value, err)
 	}
 	if c1.State().Root() == c2.State().Root() {
@@ -637,7 +680,7 @@ func TestPebbleEndToEndAcrossRestart(t *testing.T) {
 		t.Fatalf("after restart: root %s block %d, want %s block 3 (= ledger length)", c.State().Root(), c.State().BlockNumber(), root)
 	}
 	got, err := c.Call(viewRecord(t, bob, "getValue", fmt.Sprintf(`{"who": %q}`, common.AgentAddress(bob).Hex())), false)
-	if err != nil || decoded(t, registryABIs(t), "getValue", got.Value) != json.Number("12345678901234567890") {
+	if err != nil || decoded(t, registryABIs(t), "getValue", got.Value) != "12345678901234567890" {
 		t.Fatalf("getValue after restart = %v, %v", got.Value, err)
 	}
 	if ok, err := doc.GetSubCollection(PartnersCollection).Has(alice); err != nil || !ok {
@@ -690,7 +733,7 @@ func TestGuests(t *testing.T) {
 	if out := post(guest); out.Err != nil || fmt.Sprint(decoded(t, chat, "post", out.Value)) != "0" {
 		t.Fatalf("the guest's call: %+v", out)
 	}
-	leave := signedRecord(t, guest, identity.KindLeave, contract, fmt.Sprintf(`{"member":%q}`, identity.Address(guest).Hex()), ts)
+	leave := signedRecord(t, guest, identity.KindLeave, contract, `{}`, ts)
 	if out := a.apply(t, leave); out.Decision == nil || !*out.Decision {
 		t.Fatalf("guest leave: %+v", out)
 	}

@@ -8,11 +8,11 @@ The complete HTTP interface of an ibc node. For a guided introduction with examp
 - [Values](#values)
 - [The node](#the-node): `node_info`
 - [Agents](#agents): `register_agent`, `is_exist_agent`, `agent_info`
-- [Apps](#apps): `register_app`, `get_apps`, `revoke_app`
-- [Contracts](#contracts): `compile`, `encode`, `deploy_contract`, `get_contracts`, `get_contract`
+- [Apps](#apps): `register_app`, `get_apps`, `revoke_app`, silent transactions
+- [Contracts](#contracts): `compile`, `encode`, `deploy_contract`, `get_contracts`, `get_contract`, `get_frontier`
 - [Calling a contract](#calling-a-contract): `contract_write`, `contract_read`
 - [Public contracts](#public-contracts): `set_public`, `public_read`
-- [Membership](#membership): `join_contract`, `leave_contract`, `rotate_key`
+- [Membership](#membership): `join_contract`, `leave_contract`, `rotate_key`, `update_address`
 - [The event stream](#the-event-stream): `/stream`
 - [Node to node](#node-to-node): `a2a_consent`
 - [Objects](#objects): event, contract summary, record
@@ -60,8 +60,8 @@ when the call failed; check the reply itself.
 
 ### Asynchronous calls
 
-`register_agent`, `deploy_contract`, `contract_write`, `join_contract`, `leave_contract` and
-`rotate_key` reply at once with a **request id**: the id of the signed transaction (or
+`register_agent`, `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`,
+`rotate_key` and `update_address` reply at once with a **request id**: the id of the signed transaction (or
 registration), a `0x`-prefixed hex hash. Their outcome arrives later as an
 [event](#the-event-stream) whose `request` field holds that id. Open the stream before you send
 the request.
@@ -74,16 +74,19 @@ answered with status `204`, allowing the methods `GET`, `POST`, `PUT` and `DELET
 
 ### Who may do what
 
-Everything done in an agent's name is signed by the agent's root key, or, for the calls the agent
-lets an app make silently, by the agent's node under the agent's grant. The node and every partner
-check it. Reads are signed too, as [queries](#queries).
+Everything done in an agent's name is signed by the agent's root key, or, for what the agent lets
+an app do silently (calls, deploys, joins, leaves), by the agent's node under the agent's grants. The node
+and every partner check it. Reads are signed too, as [queries](#queries).
 
 | Call | Who may make it |
 |---|---|
 | `register_agent`, `register_app`, `revoke_app`, `set_public` | The agent, with its root key |
-| `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`, `rotate_key` | The agent, with its root key |
-| `contract_write` with a query | An app the agent connected, for a function the agent lets it call silently: the node signs |
-| `contract_read`, `get_contract`, `get_contracts`, the event stream | The agent's root key, or an app the agent connected and lets read |
+| `deploy_contract`, `contract_write`, `join_contract`, `leave_contract`, `rotate_key`, `update_address` | The agent, with its root key |
+| `contract_write`, `deploy_contract`, `join_contract`, `leave_contract` with a query | An app the agent connected, for what the agent lets it do silently: the node signs ([silent transactions](#silent-transactions)) |
+| `set_public` with a query | An app the agent connected and lets make its copies public ([silent transactions](#silent-transactions)) |
+| `contract_read`, `get_contract`, `get_contracts` | The agent's root key, or an app the agent connected and lets read |
+| The event stream | The agent's root key, or an app the agent connected and lets do anything with the contract's source |
+| `get_frontier` | The agent (its root key, or its node's own page): apps never sign transactions |
 | `get_apps` | The agent (its root key, or its node's own page) |
 | `node_info`, `is_exist_agent`, `agent_info`, `compile` | Anyone, unsigned |
 | `public_read` | Anyone, unsigned: only a contract the agent made [public](#public-contracts), only its read functions |
@@ -100,7 +103,7 @@ An agent has two keys (the design is in [Identity and keys](keys.md)):
 | Key | Signs |
 |---|---|
 | **Root key:** a passkey, or a key file; its address is the agent id | Registrations, transactions, the agent's permissions for apps (consents and grants), and which of its contracts are public |
-| **Node key:** the node's own key | Blocks; and calls the agent lets an app make silently, under the agent's grant |
+| **Node key:** the node's own key | Blocks; and the calls, deploys, joins and leaves the agent lets an app make silently, under the agent's grants |
 
 Apps have keys of their own, which sign their [queries](#queries) to the node.
 
@@ -110,11 +113,29 @@ domain and these types:
 ```js
 const domain = { name: 'ibc', version: '1' };
 const types = {
+  // A transaction is four layers, each holding the hash of the one below
+  // (see Transactions, below).
   Transaction: [
-    { name: 'contract',   type: 'string' },   // the contract id; "" for a deploy
-    { name: 'kind',       type: 'string' },   // deploy | call | join | leave | rotate_key
-    { name: 'agent',      type: 'address' },  // the agent
-    { name: 'nonce',      type: 'string' },   // random, to make each transaction unique
+    { name: 'agent',            type: 'address' },   // the agent
+    { name: 'kind',             type: 'string' },    // deploy | call | join | leave | rotate_key | update_address
+    { name: 'nonce',            type: 'string' },    // random, to make each transaction unique
+    { name: 'agentPointers',    type: 'bytes32[]' }, // ids of the agent's finalized transactions (get_frontier)
+    { name: 'contractPointers', type: 'bytes32[]' }, // ids of the contract's finalized transactions (get_frontier)
+    { name: 'contract',         type: 'Contract' },
+  ],
+  Contract: [
+    { name: 'salt',       type: 'bytes32' },  // random
+    { name: 'sourceHash', type: 'bytes32' },  // the contract's source hash: its type
+    { name: 'id',         type: 'string' },   // the contract id; "" for a deploy
+    { name: 'method',     type: 'Method' },
+  ],
+  Method: [
+    { name: 'salt',       type: 'bytes32' },
+    { name: 'selector',   type: 'string' },   // a call's function selector, "0x7cf5dab0"; "" for the other kinds
+    { name: 'data',       type: 'Data' },
+  ],
+  Data: [
+    { name: 'salt',       type: 'bytes32' },
     { name: 'body',       type: 'string' },   // JSON text, by kind (below)
   ],
   Registration: [
@@ -133,11 +154,12 @@ const types = {
     { name: 'time',       type: 'uint64' },   // unix seconds when signed
     { name: 'nonce',      type: 'string' },
   ],
-  Grant: [                                     // lets the agent's node sign calls silently
+  Grant: [                                     // lets the agent's node sign one kind of transaction silently
     { name: 'agent',      type: 'address' },
     { name: 'nodeKey',    type: 'address' },  // the node that may sign
     { name: 'sourceHash', type: 'bytes32' },  // the contract's source hash (below)
-    { name: 'functions',  type: 'string[]' }, // the functions it may call
+    { name: 'kind',       type: 'string' },   // call | deploy | join | leave
+    { name: 'function',   type: 'string' },   // for a call: the function, by signature; else ""
     { name: 'nonce',      type: 'string' },
   ],
   Device: [                                    // connects another browser of an approved app (kept by the node)
@@ -152,6 +174,10 @@ const types = {
     { name: 'appKey',     type: 'bytes' },    // the app's P-256 public key, uncompressed
     { name: 'sourceHash', type: 'bytes32' },  // the contract's source; zero: every contract (read only)
     { name: 'read',       type: 'bool' },     // may read without asking
+    { name: 'public',     type: 'bool' },     // may make the agent's copies public, or private, without asking
+    { name: 'deploy',     type: 'bool' },     // may have the node deploy the source without asking
+    { name: 'join',       type: 'bool' },     // may have the node join contracts of the source without asking
+    { name: 'leave',      type: 'bool' },     // may have the node leave them without asking
     { name: 'functions',  type: 'string[]' }, // may have the node call these without asking
     { name: 'nonce',      type: 'string' },
   ],
@@ -161,9 +187,6 @@ const types = {
     { name: 'public',     type: 'bool' },     // true: public; false: private again
     { name: 'time',       type: 'uint64' },   // unix milliseconds: orders the agent's choices
     { name: 'nonce',      type: 'string' },
-  ],
-  Batch: [                                     // one signature over several messages
-    { name: 'items',      type: 'bytes32[]' }, // their digests
   ],
 };
 ```
@@ -187,19 +210,31 @@ A signature is sent as an envelope that carries everything needed to check it:
 | `scheme` | `secp256k1-eip712`: a 65-byte secp256k1 signature of the digest (key files, node keys). `p256`: ECDSA P-256 with SHA-256 over the digest, 64 bytes (`r`, `s`) (app keys). `webauthn`: a passkey assertion whose challenge is the digest; `sig` is DER |
 | `key` | The signing public key, uncompressed, 65 bytes. Optional for `secp256k1-eip712` |
 | `authenticatorData`, `clientDataJSON` | `webauthn` only, as the passkey returned them |
-| `certificate` | Only on a call the node signed: `{"grant": {…}, "signature": <the root's envelope>}` |
-| `batch` | For a batch signature: the digests of all the messages signed at once. The key signed the `Batch` digest, and this message's digest must be in the list |
+| `certificate` | Only on a transaction the node signed: `{"grant": {…}, "signature": <the root's envelope>}` |
+| `proof` | For one signature over several messages: this message's Merkle proof, a list of hashes (below). Absent: the key signed the message's digest itself |
+
+**One signature over several messages.** The key signs the root of a Merkle tree whose leaves are
+the messages' digests, in order, and each message's envelope carries its proof: the hashes on its
+path. An inner node is `keccak256(0x01 ‖ the smaller child ‖ the larger)` (bytes compared as
+unsigned big-endian numbers), so a proof needs no left/right flags; a level with an odd number of
+nodes moves its last node up unchanged. To check, hash the message's digest up the proof, and check
+the signature against the result. A proof has at most 16 hashes. So a partner checking a grant sees
+that grant and the hashes on its path, and nothing of the other messages signed with it (each has a
+random nonce).
 
 A transaction is accepted if the agent's root key signed it, or if the agent's node signed it under
-a grant the root signed, for a `call` whose calldata starts with the selector of a function the
-grant names. Execution then also checks the
-grant's `sourceHash` against the hash of the contract's source, and its `nodeKey` against the agent's
-node in this contract; otherwise the call is recorded with the result `"the node's grant does not
-apply: it is for another source"` (or `for another node`) and changes nothing. Errors include: `signature does not match
-the agent`; `the grant does not let the node call function 0x…: it needs the root key`; `a node signs only
-calls: this transaction needs the root key`; `grant: not signed by the agent's root key`; `signature:
-not by the node the grant names`; `webauthn: the user did not approve`; `webauthn: the signature is
-for another message`; `signature: the message is not in its batch`.
+a grant the root signed, of its kind: a `call` whose calldata starts with the selector of the
+grant's function; a `deploy` of the grant's source (its source hash), naming the grant's node; a
+`join` that names the grant's source hash and node; a `leave`. Execution then also checks a call's
+or a leave's grant: its `sourceHash` against the hash of the contract's source, and its `nodeKey`
+against the agent's node in this contract; otherwise the call is recorded with the result `"the
+node's grant does not apply: it is for another source"` (or `for another node`) and changes nothing,
+and the leave is refused. The members refuse a join
+whose source hash is not the contract's. Errors include: `signature does not match the agent`; `the
+grant does not let the node call function 0x…: it needs the root key`; `the grant lets the node sign
+a call, not a join: it needs the root key`; `the grant is for another source than the transaction's`;
+`grant: not signed by the agent's root key`; `signature: not by the node the grant names`;
+`webauthn: the user did not approve`; `webauthn: the signature is for another message`.
 
 ### Transactions
 
@@ -208,7 +243,10 @@ A signed transaction is sent as:
 ```json
 {
   "tx": {"contract": "0x67bb…", "kind": "call", "agent": "0x86D6…", "nonce": "9f2c…",
-         "body": "{\"method\":\"increment\",\"values\":{\"amount\":5}}"},
+         "body": "{\"data\":\"0x7cf5dab0…\"}",
+         "agentPointers": ["0x5d2c…"], "contractPointers": ["0x91af…", "0x0e47…"],
+         "sourceHash": "0x2dc0…", "selector": "0x7cf5dab0",
+         "salts": {"contract": "0x22…", "method": "0x73…", "data": "0xeb…"}},
   "signature": { "scheme": "webauthn", "key": "0x04…", "sig": "0x…", "…": "…" }
 }
 ```
@@ -216,13 +254,35 @@ A signed transaction is sent as:
 The **transaction id** is the EIP-712 digest of the transaction, whoever signs it. A deploy's id is
 the new contract's id.
 
+The digest is **layered**: the transaction's outer fields (agent, kind, nonce, pointers), then its
+contract (`sourceHash`, `id`), then its method (`selector`), then its data (`body`). Each layer is
+an EIP-712 struct inside the one above, so the layer above holds only its hash, and each hidden
+layer has a random salt (`salts`). An agent will be able to show a transaction down to one layer,
+and keep the layers below hidden; the tools for it are not built yet.
+
+The **pointers** make the agent's transactions a DAG: `agentPointers` are the ids of the agent's
+finalized transactions, in any contract, and `contractPointers` the ids of the contract's, that no
+finalized transaction pointed to when this one was signed. The node keeps both and gives them, with
+the source hash, to whoever signs ([get_frontier](#get_frontier)). They may be stale: a pointer to
+an older finalized transaction is valid.
+
+The node checks, before ordering a transaction, that its layers repeat its body: a call's
+`selector` is its calldata's first four bytes, and any other kind has none; a deploy's `sourceHash`
+is its source's, and it has no contract pointers; a join's is the one its body names; and every
+transaction has one. Partners check, in order, that the `sourceHash` is the contract's, that every
+contract pointer is a transaction of the contract, and that no agent pointer is another agent's
+transaction of the contract (one to another contract cannot be checked). A transaction that fails is
+recorded and changes nothing; a membership change that fails is refused.
+
 A contract's **source** is its Solidity files, by path: `{"Main.sol": "…", "lib/Util.sol": "…"}`.
 The files import each other by these paths (`import "./lib/Util.sol";` in `Main.sol`), and the
 contract compiles from them alone: the node fetches nothing, so a contract that uses a library
-(OpenZeppelin, …) includes its files. Paths are relative, of ASCII letters, digits, `.`, `_`, `-`
-and `/`, with no segment starting with `.`, and end in `.sol`; a source has at most 256 files.
+(OpenZeppelin, …) includes its files. A path is any string Solidity takes as a source unit name,
+such as `@openzeppelin/contracts/token/ERC20/ERC20.sol`: non-empty, valid UTF-8. The compiler
+resolves imports against them as solc does (`./` and `../` relative to the importing file), and the
+node never reads or writes them on disk. A source has at most 256 files.
 
-Its **source hash** is keccak256 over the files sorted by path, each as keccak256(path) ‖
+Its **source hash** is keccak256 over the files sorted by path (by the paths' UTF-8 bytes), each as keccak256(path) ‖
 keccak256(content) (UTF-8), the same for a single file: the same files in any order give the
 same hash, and a change to any path or content changes it. Joins, grants and consents name
 contracts by it (`identity.SourceHash`, `sourceHashOf` in the client, `ibc source-hash [-C DIR]
@@ -232,9 +292,10 @@ FILE|DIR...`; `ibc source` prints the files as JSON). The bodies, by kind:
 |---|---|
 | `deploy` | `{"name", "protocol", "default_app", "profile", "node", "nodeKey", "source", "compiler", "contract", "code", "args", "abis", "membership"}`: see [deploy_contract](#deploy_contract) |
 | `call` | `{"to": "0x…", "data": "0x7cf5dab0…"}`: calldata, a function's selector and its ABI-encoded arguments, for the contract at `to` in the agreement (no `to`: the root contract). See [calling a contract](#calling-a-contract) |
-| `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …}` |
-| `leave` | `{"member": "<agent id>"}`: yourself to leave, or another member to remove |
+| `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …, "sourceHash": "<the contract's source hash>"}` |
+| `leave` | `{}`: the agent leaves. No one removes another: a `member` other than the agent (older clients sent it) makes the transaction invalid |
 | `rotate_key` | `{"node": "<your new node's URL>", "nodeKey": "<its key>"}` |
+| `update_address` | `{"node": "<your node's new URL>"}` |
 
 ### Queries
 
@@ -253,9 +314,10 @@ type is not a transaction's, so a signed query can never be used as a transactio
   ([`register_app`](#register_app)); the node decides which from the key, and applies the app's
   permissions.
 - `agent` and `target` are the agent whose copy is asked: an agent reads only its own copy.
-- `contract_read` and a silent `contract_write` send it as the request body. The other calls send
-  its JSON in the `auth` URL parameter, URL-encoded, because a `GET` (and a browser's `EventSource`)
-  has no body.
+- A `PUT` or `POST` sends it as the request body (`contract_read`, `revoke_app`, and the silent
+  `contract_write`, `deploy_contract`, `join_contract`, `leave_contract` and `set_public`). A `GET`
+  and the event stream send its JSON in the `auth` URL parameter, URL-encoded, because a `GET` (and
+  a browser's `EventSource`) has no body.
 - `action`, `target` and `contract` must be those of the call it is sent with.
 - `time` must be within 60 seconds of the node's clock, and the node accepts each query only once.
   Sign a new query for every call, including when you reconnect the event stream.
@@ -280,7 +342,7 @@ position: `"0"`, `"1"`, and so on. The node encodes them (in reads, silent calls
 
 | ABI type | Sent as | Returned as |
 |---|---|---|
-| `uint<N>`, `int<N>` | A JSON number, or a string: decimal (`"12"`) or hex (`"0x0c"`). A number must be a whole number of at most 2^53; send anything larger as a string | A JSON number, exact |
+| `uint<N>`, `int<N>` | A JSON number, or a string: decimal (`"12"`) or hex (`"0x0c"`). A number must be a whole number of at most 2^53; send anything larger as a string | A decimal string, whatever its size: `"12"` |
 | `bool` | `true` / `false` | `true` / `false` |
 | `string` | A JSON string | A JSON string |
 | `address` | A hex string, `"0x"` and 40 digits | A checksummed hex string |
@@ -291,8 +353,10 @@ position: `"0"`, `"1"`, and so on. The node encodes them (in reads, silent calls
 A function's result is `null` if it returns nothing, the value itself if it returns one value, and
 an array if it returns several.
 
-> **JavaScript.** `JSON.parse` keeps integers exact only up to 2^53. Results larger than that are
-> correct in the reply, but lose precision when parsed as JavaScript numbers.
+> **Why strings.** `JSON.parse` keeps numbers exact only up to 2^53, and a `uint256` goes far
+> beyond. So the node returns every integer as a decimal string, even a small one, as Ethereum's
+> JSON-RPC returns quantities as strings: the same field always has the same type. Convert it with
+> `Number(x)` when it is small, or `BigInt(x)`.
 
 ## The node
 
@@ -302,7 +366,7 @@ an array if it returns several.
 GET /ibc/app?action=node_info
 ```
 
-**Reply:** `{"apiVersion": 1, "nodeKey": "0x57E3…", "storage": 1234567}`.
+**Reply:** `{"apiVersion": 2, "nodeKey": "0x57E3…", "storage": 1234567}`.
 
 | Field | Meaning |
 |---|---|
@@ -368,13 +432,14 @@ interface uses the credential form to sign in on a new device.
 ## Apps
 
 An app on another site acts for an agent through the agent's node, with a key of its own. The agent
-decides, per contract source, what the app may do without asking: read, and have the node call some
-functions. The [approval page](keys.md#8-the-approval-page) does this with the agent's root key;
-these are the calls behind it.
+decides, per contract source, what the app may do without asking: read, have the node call some
+functions, deploy the source and join its contracts, and whether the agent's copies are public. The
+[approval page](keys.md#8-the-approval-page) does this with the agent's root key; these are the
+calls behind it.
 
 ### `register_app`
 
-Records what the agent lets an app do, for contracts of one code; or connects a browser of an app:
+Records what the agent lets an app do, for contracts of one source; or connects a browser of an app:
 a new app (its `connect`), or another browser of an app the agent approved before. The node keeps apps by their site (origin), with the keys of their
 browsers.
 
@@ -382,16 +447,22 @@ browsers.
 PUT /ibc/app/<agent>?action=register_app
 {
   "consent": {"consent": {"agent": "0x86D6…", "app": "https://wishes.example.com", "appKey": "0x04…",
-                          "sourceHash": "0x…", "read": true, "functions": ["post(string)"], "nonce": "…"},
+                          "sourceHash": "0x…", "read": true, "public": false, "deploy": true, "join": true,
+                          "leave": true, "functions": ["post(string)"], "nonce": "…"},
               "signature": <the root key's envelope>},
-  "grant":   {"grant": {"agent": "0x86D6…", "nodeKey": "<this node's key>", "sourceHash": "0x…",
-                        "functions": ["post(string)"], "nonce": "…"},
-              "signature": <the root key's envelope>}
+  "grants":  [{"grant": {"agent": "0x86D6…", "nodeKey": "<this node's key>", "sourceHash": "0x…",
+                         "kind": "call", "function": "post(string)", "nonce": "…"},
+               "signature": <the root key's envelope>},
+              {"grant": {…, "kind": "deploy", "function": ""}, "signature": …},
+              {"grant": {…, "kind": "join", "function": ""}, "signature": …},
+              {"grant": {…, "kind": "leave", "function": ""}, "signature": …}]
 }
 ```
 
-- The root key signs both. `grant` is needed when `functions` is not empty, and must name the same
-  agent, code and functions, and this node's key.
+- The root key signs all of them, usually with one signature (each envelope with its `proof`).
+  `grants` must be exactly the grants the consent needs: one for each function it names, one for
+  deploys if `deploy`, one for joins if `join`, one for leaves if `leave`; each for the same agent and source, and this node's
+  key. The node keeps them, and signs under them for the app ([silent transactions](#silent-transactions)).
 - Functions are named by their signature, as Solidity computes selectors: the name and the
   parameters' canonical types, without spaces (`post(string)`, `vote((uint8,bytes32)[])`). In a
   source, a signature means one function (see [compile](#compile)), so it names the same function
@@ -405,9 +476,10 @@ PUT /ibc/app/<agent>?action=register_app
   node records the app with no permissions: it may sign the agent's queries, and is asked for
   everything (`… needs your approval on your node's page`). A key belongs to one app only.
 
-**Reply:** `true`. **Errors:** `register_app: signature does not match the agent`; `register_app:
-the grant does not match the consent, or names another node`; `a consent for every contract only
-lets the app read`; `agent 0x… is not registered here`; `this key belongs to https://…, not
+**Reply:** `true`. **Errors:** `register_app: signature does not match the agent`; `register_app: a
+grant is for another agent, node or source than the consent`; `register_app: a grant for
+setTopic(string) that the consent does not ask for`; `register_app: the consent needs a grant for
+deploy`; `a consent for every contract only lets the app read`; `agent 0x… is not registered here`; `this key belongs to https://…, not
 https://…`.
 
 ### `get_apps`
@@ -417,7 +489,7 @@ GET /ibc/app/<agent>?action=get_apps&auth=<signed query>
 ```
 
 The agent's connected apps: `[{"agent", "app", "keys": ["0x04…"], "permissions": {"<sourceHash>":
-{"read", "functions", "grant"}}}]`. Signed by the root key, or by the node's own page's key.
+{"read", "public", "deploy", "join", "leave", "functions", "grants"}}}]`. Signed by the root key, or by the node's own page's key.
 
 ### `revoke_app`
 
@@ -429,6 +501,28 @@ PUT /ibc/app/<agent>?action=revoke_app
 ```
 
 **Reply:** `true`.
+
+### Silent transactions
+
+What the agent lets an app do without asking, the app asks the agent's node for, with a
+[query](#queries) signed by its key as the request body (in place of a signed transaction). The
+node checks the app's consent for the contract's source, signs the transaction with its own key,
+under the agent's grant for exactly this, and sends it to consensus. Replies and events are as for
+the signed transaction. If the consent does not allow it: `{"message": "… needs your approval on
+your node's page"}`; the app then sends the user to the [approval page](keys.md#8-the-approval-page).
+
+| Call | The query's body |
+|---|---|
+| `contract_write` | `{"method", "values", "to"}` or `{"data", "to"}`, as for a read ([calling a contract](#calling-a-contract)) |
+| `deploy_contract` | `{"source", "contract", "name", "constructor", "protocol", "public"}`: the node compiles the source, encodes the constructor's arguments (`constructor`, by name), and deploys it, naming itself. `contract` and `name` are optional, as for the approval page's deploy |
+| `join_contract` | `{"sourceHash", "partner": {"address", "agent"}, "guest", "profile", "public"}`, with the contract in the URL: `/ibc/app/<agent>/<contract>?action=join_contract`. `sourceHash` is the hash of the source the app expects the contract to be of; the members refuse the join if it is another |
+| `leave_contract` | `{}`, with the contract in the URL: `/ibc/app/<agent>/<contract>?action=leave_contract` |
+| `set_public` | `{"public": true}` or `{"public": false}`, with the contract in the URL. It stays on the node, under the consent's `public` alone (no grant: partners never see it). **Reply:** the new setting |
+
+`public` (optional, in a deploy or a join) makes the agent's copy public: `true` needs the consent's
+`public` (otherwise `making your copy public needs your approval on your node's page`); unset or
+`false`, the copy stays private. The node makes a deployed copy public once the deploy is applied,
+and a joined one once it holds it. A guest keeps no copy.
 
 ## Contracts
 
@@ -470,7 +564,8 @@ contract runs it. A membership function must take an address and return `bool`.
 
 **Errors:** `solc 0.8.38: …` (the node could not get its compiler); `the source does not compile:
 …`; `the source has 2 deployable contracts (Chat.sol:Chat, lib/Names.sol:Names): say which one`;
-`2 files have a contract "Vault" (…): name it as path:Name`; `source file path "…": …`;
+`2 files have a contract "Vault" (…): name it as path:Name`; `source file name "…" is not valid
+UTF-8`; `source file … is empty`; `the source has 300 files, at most 256 are allowed`;
 `get() means different functions in A.sol:A and A.sol:B (outputs or view): make them the same, or
 rename one`; `approve_guest(address) must return bool: it decides a membership change`.
 
@@ -498,11 +593,13 @@ POST /ibc/app?action=encode
 ### `deploy_contract`
 
 Deploys a contract. The deploying agent is its first partner, and the contract's constructor runs
-with the agent's address as `msg.sender`.
+with the agent's address as `msg.sender`. An app the agent lets deploy the source sends a query
+instead, and the node compiles and signs ([silent transactions](#silent-transactions)).
 
 ```
 PUT /ibc/app/<agent>?action=deploy_contract
-{"tx": {"contract": "", "kind": "deploy", "agent": "0x86D6…", "nonce": "…", "body": "<JSON>"}, "signature": <the root key's envelope>}
+{"tx": {"contract": "", "kind": "deploy", "agent": "0x86D6…", "nonce": "…", "body": "<JSON>", <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
 The body:
@@ -557,6 +654,29 @@ contract.
 
 **Reply:** the [contract summary](#contract-summary), or `{}` if the agent has no such contract.
 
+### `get_frontier`
+
+```
+GET /ibc/app/<agent>[/<contract>]?action=get_frontier&auth=<signed query>
+```
+
+What goes in the agent's next transaction in the contract (no contract: a deploy), beyond what it
+asks for. The [query](#queries) is signed by the agent's root key, or by its node's own page.
+
+**Reply:**
+
+```json
+{"agentPointers": ["0x5d2c…"], "contractPointers": ["0x91af…", "0x0e47…"], "sourceHash": "0x2dc0…"}
+```
+
+| Field | Meaning |
+|---|---|
+| `agentPointers` | The agent's frontier on this node: its finalized transactions, in every contract it has here, that none of its finalized transactions points to |
+| `contractPointers` | The frontier of the agent's copy of the contract: its transactions that no valid transaction points to. Empty when the agent has no copy: a deploy, a join, a guest |
+| `sourceHash` | The contract's source hash; absent when the node does not know the contract (a deploy's and a join's come from their bodies) |
+
+The node fills these itself in the transactions it signs under a grant.
+
 ## Calling a contract
 
 An agreement's state holds its root contract and the contracts it creates, at EVM addresses. A call
@@ -577,7 +697,8 @@ the consensus protocol gives.
 ```
 POST /ibc/app/<agent>/<contract>?action=contract_write
 {"tx": {"contract": "<contract>", "kind": "call", "agent": "<agent>", "nonce": "…",
-        "body": "{\"to\":\"0x…\",\"data\":\"0x7cf5dab0…\"}"}, "signature": <the root key's envelope>}
+        "body": "{\"to\":\"0x…\",\"data\":\"0x7cf5dab0…\"}", <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
 The contract in the URL must match the transaction's. The client makes `data` before signing: it
@@ -665,6 +786,8 @@ function latest(uint256 limit) external view returns (Message[] memory) {
 
 Public is off until the agent turns it on: when deploying or joining (an app may propose it, and the
 user decides on the [approval page](keys.md#8-the-approval-page)), or later on the contract's page.
+An app the agent lets (the consent's `public`) may also turn it on or off
+[silently](#silent-transactions).
 A [guest](#guests) has no copy, so has none to make public.
 
 ### `set_public`
@@ -714,7 +837,7 @@ adds to `X-Forwarded-For`. A public read has a smaller gas limit, see [Limits](#
 
 ## Membership
 
-A contract's partners change through `join`, `leave` and `rotate_key` transactions, which are
+A contract's partners change through `join`, `leave`, `rotate_key` and `update_address` transactions, which are
 ordered like every other transaction. While one is being decided, the contract holds back other
 transactions (see [consensus design](consensus.md#10-membership-changes)). A contract may also take
 [guests](#guests), who are not partners in consensus.
@@ -728,20 +851,23 @@ get the defaults:
 |---|---|---|
 | `approve_partner(address)` | a join, called as the joining agent | approved |
 | `approve_guest(address)` | a guest's join, called as the joining agent | refused |
-| `approve_removal(address)` | removing another member, called as the requester | refused |
+
+A member always may leave, and no one removes another.
 
 ### `join_contract`
 
 Asks a partner of a contract to let the agent join. Send it to **your own** node, which passes the
 signed join to the partner's node. The join names the hash of the contract's source, as the agent
-read it.
+read it. An app the agent lets join contracts of the source sends a query instead, naming only the
+source hash it expects, and the node signs ([silent transactions](#silent-transactions)).
 
 ```
 PUT /ibc/app/<agent>?action=join_contract
 {
   "tx": {"contract": "<contract>", "kind": "join", "agent": "<agent>", "nonce": "…",
-         "body": "{\"node\":\"<your node's URL>\",\"nodeKey\":\"<your node's key>\",\"profile\":\"\",\"sourceHash\":\"0x…\"}"},
-  "signature": "0x…",
+         "body": "{\"node\":\"<your node's URL>\",\"nodeKey\":\"<your node's key>\",\"profile\":\"\",\"sourceHash\":\"0x…\"}",
+         <pointers, sourceHash, selector, salts>},
+  "signature": <the root key's envelope>,
   "partner": {"address": "<the partner's node URL>", "agent": "<the partner's agent id>"},
   "publish": {"publish": {…}, "signature": <the root key's envelope>}
 }
@@ -803,21 +929,25 @@ Then the guest uses the contract through its own node, with the same calls as a 
 the event stream, and `leave_contract`. Its node sends them to a host: the partner it joined through
 first, then the others. In `get_contracts` and `get_contract`, the contract has `"role": "guest"`
 and its `hosts`. A guest's `leave_contract` is always approved, and its node forgets the contract
-at once. A guest cannot `rotate_key`: it leaves and joins again.
+at once. A guest whose node moves to a new URL sends `update_address`; a guest cannot
+`rotate_key`: to move to another node, it leaves and joins again.
 
 ### `leave_contract`
 
-Leaves a contract, or asks to remove another member.
+Leaves a contract. It is the agent's own act: no one removes another, as no one adds another.
 
 ```
 PUT /ibc/app/<agent>?action=leave_contract
-{"tx": {"contract": "<contract>", "kind": "leave", "agent": "<agent>", "nonce": "…",
-        "body": "{\"member\":\"<agent id>\"}"}, "signature": "0x…"}
+{"tx": {"contract": "<contract>", "kind": "leave", "agent": "<agent>", "nonce": "…", "body": "{}",
+        <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
-**Reply:** the transaction id. **Event:** `leave`, with `reply` set to the decision. Leaving
-yourself is always approved. Removing another member is decided by the contract's
-`approve_removal(address)` function, called as you; an agreement whose root contract has none refuses.
+An app the agent lets leave may ask for it [silently](#silent-transactions).
+
+**Reply:** the transaction id. **Event:** `leave`, with `reply` set to the decision: approved,
+unless the transaction is [invalid](#transactions) or the node signed it under a grant that does not
+apply. **Errors:** `an agent only leaves itself: no one removes another member`.
 
 ### `rotate_key`
 
@@ -827,12 +957,33 @@ your current node.
 ```
 PUT /ibc/app/<agent>?action=rotate_key
 {"tx": {"contract": "<contract>", "kind": "rotate_key", "agent": "<agent>", "nonce": "…",
-        "body": "{\"node\":\"<new node URL>\",\"nodeKey\":\"<new node key>\"}"}, "signature": "0x…"}
+        "body": "{\"node\":\"<new node URL>\",\"nodeKey\":\"<new node key>\"}",
+        <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
 ```
 
 **Reply:** the transaction id. **Event:** `rotate_key` with `reply: true`. The new node receives the
 contract's history from the partners and takes over; the old node stops taking part. Register the
 agent on the new node first.
+
+### `update_address`
+
+Tells a contract's partners that your node, the same node with the same key, has a new URL. Partners
+and guests may send it. Send it to your node, at its new URL.
+
+```
+PUT /ibc/app/<agent>?action=update_address
+{"tx": {"contract": "<contract>", "kind": "update_address", "agent": "<agent>", "nonce": "…",
+        "body": "{\"node\":\"<your node's new URL>\"}", <pointers, sourceHash, selector, salts>},
+ "signature": <the root key's envelope>}
+```
+
+**Reply:** the transaction id. **Event:** `update_address` with `reply: true`; `false` if the agent
+is neither a partner nor a guest of the contract. It is signed by the root key only: no grant lets the
+node send it. Send one for each contract the agent has a part in, and register the agent again with
+the new URL (`register_agent`), which the node names in the joins and deploys it signs silently.
+Until a partner's update is applied, the others still send to its old URL, so the change can take a
+few seconds.
 
 ## The event stream
 
@@ -859,7 +1010,7 @@ connection open:
 ```
 data: 
 
-data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":15,"state_root":"0x…","agent":"0x86D6…"}
+data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":"15","state_root":"0x…","agent":"0x86D6…"}
 
 data: 
 ```
@@ -935,7 +1086,7 @@ PUT /ibc/app/<agent>/<contract>?action=a2a_consent
 |---|---|
 | `request` | The id of the request this event answers |
 | `contract` | The contract's id, or `null` for `register_agent` |
-| `action` | `register_agent`, `deploy_contract`, `contract_write`, `join` (a member's view of a join), `leave`, `rotate_key`, or `join_contract` (the joining agent's view) |
+| `action` | `register_agent`, `deploy_contract`, `contract_write`, `join` (a member's view of a join), `leave`, `rotate_key`, `update_address`, or `join_contract` (the joining agent's view) |
 | `reply` | The outcome: the function's result for `contract_write` (decoded by the node), `true`/`false` for the others, or an error string |
 | `error` | Set, to the same text as `reply`, when the transaction failed (a revert, out of gas) |
 | `selector`, `revert` | `contract_write` only: the call's function selector, and its revert data if it reverted, hex: what the node decoded `reply` or `error` from |
@@ -974,7 +1125,7 @@ A transaction as the ledger keeps it.
 | Field | Meaning |
 |---|---|
 | `type` | `TX` |
-| `action` | `deploy_contract`, `contract_write`, `join`, `leave` or `rotate_key` |
+| `action` | `deploy_contract`, `contract_write`, `join`, `leave`, `rotate_key` or `update_address` |
 | `agent` | The signing agent |
 | `contract` | The contract's id |
 | `to`, `data` | For `contract_write`, the call: its target (empty: the root contract) and calldata |

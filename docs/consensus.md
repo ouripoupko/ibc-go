@@ -70,40 +70,43 @@ Agents' keys are described in [Identity and keys](keys.md); in short:
 | Key | Held by | Signs |
 |---|---|---|
 | An agent's **root key** | The agent: a passkey (P-256), or a secp256k1 key file | The agent's registration and transactions, and grants for its node |
-| The **node key** | The node; one per node, created on first start (secp256k1) | Blocks; and calls an agent allows, under the agent's grant |
+| The **node key** | The node; one per node, created on first start (secp256k1) | Blocks; and the calls, deploys, joins and leaves an agent allows, under the agent's grant |
 
 - **The agent id is the root key's address** (`0x…`, 40 hex digits). It is also the agent's
   `msg.sender` in contracts.
-- **Nodes never hold personal keys.** A node signs blocks with its own key, and calls only under an
-  agent's grant, which names the code and the functions.
+- **Nodes never hold personal keys.** A node signs blocks with its own key, and transactions only under
+  an agent's grant, which names the source, the kind and, for a call, the function.
 - **An agent authorizes its node by registering.** The registration names the node and its node key
   and is signed by the agent. Contracts learn a member's node key from the member's deploy or join
-  transaction, which is signed by the member's root key.
+  transaction, which is signed by the member's root key, or by that node under the root's grant.
 - **A node cannot forge an agent's transactions.** It can delay or drop them, and it can misbehave
   in consensus. A misbehaving node is replaced with a `rotate_key` transaction (§10).
 
 ## 4. Transactions
 
-A transaction is signed by the agent's root key, or, for a call the agent allows silently, by its
-node under the agent's grant, as its EIP-712 digest, in an envelope that carries the key and the
+A transaction is signed by the agent's root key, or, for a call, deploy, join or leave the agent
+allows silently, by its node under the agent's grant, as its EIP-712 digest, in an envelope that carries the key and the
 grant. Any partner checks it
 from the block alone, without a clock ([Identity and keys](keys.md#6-the-signature-envelope)).
 
 ```
 domain:  { name: "ibc", version: "1" }
-Transaction {
-  contract: string    the contract id; empty for a deploy
-  kind:     string    deploy | call | join | leave | rotate_key
-  agent:    address   the signer
-  nonce:    string    random, so equal requests are still different transactions
-  body:     string    JSON, by kind:
-              deploy:     { name, protocol, default_app, profile, node, nodeKey, source,
-                            compiler, contract, code, args, abis, membership }
-              call:       { to, data }   calldata, for the contract at to (none: the root)
-              join:       { node, nodeKey, profile }
-              leave:      { member }
-              rotate_key: { nodeKey }
+Transaction {                  each layer hashes the one below (keys.md §11)
+  agent, kind, nonce,          kind: deploy | call | join | leave | rotate_key | update_address
+  agentPointers:    bytes32[]  the agent's finalized transactions not yet pointed to
+  contractPointers: bytes32[]  the contract's finalized transactions not yet pointed to
+  contract: Contract { salt, sourceHash, id (empty for a deploy),
+    method: Method   { salt, selector (a call's first 4 bytes of calldata; else empty),
+      data: Data     { salt, body } } }
 }
+body: JSON, by kind:
+  deploy:     { name, protocol, default_app, profile, node, nodeKey, source,
+                compiler, contract, code, args, abis, membership }
+  call:       { to, data }   calldata, for the contract at to (none: the root)
+  join:       { node, nodeKey, profile, guest, host, sourceHash }
+  leave:      { }            (an older client's { member } must be the agent)
+  rotate_key: { node, nodeKey }
+  update_address: { node }
 ```
 
 - The **transaction id** is the EIP-712 digest. A deploy's id is the new contract's id.
@@ -150,9 +153,9 @@ block, the blocks it points to and its configuration, so all correct miners agre
      correct miner always points to its previous block; a block with none starts a new chain, and
      two chains of one creator are an equivocation.
 5. **Time.** `time` is at least the time of every pointed block.
-6. **Payload.** Every transaction is valid (§4) and belongs to the contract. `call`, `leave` and
-   `rotate_key` transactions are by members; a `deploy` appears only in the creator's first block
-   of configuration 0.
+6. **Payload.** Every transaction is valid (§4) and belongs to the contract. `rotate_key`
+   transactions are by members; `call`, `leave` and `update_address` are by members or guests (§11);
+   a `deploy` appears only in the creator's first block of configuration 0.
 
 ## 6. The blocklace
 
@@ -163,7 +166,7 @@ creator are rebuilt in memory on start.
 
 ### Observation summaries
 
-Approval must depend only on the approving block (§11). To compute it exactly and fast, every
+Approval must depend only on the approving block (§12). To compute it exactly and fast, every
 block gets an **observation summary** when it is added:
 
 > summary(b): for each creator *c*, the maximal blocks of *c* that *b* observes. One block
@@ -242,7 +245,8 @@ first, and applied by the contract's goroutine.
 ## 10. Membership changes
 
 A contract's **configuration** is its members and each member's node key. The deploy creates
-configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transactions change it.
+configuration 0, with the creator alone. `join`, `leave`, `rotate_key` and `update_address`
+transactions by members change it.
 
 ### The rule
 
@@ -256,11 +260,13 @@ configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transa
      refused. Otherwise, if the root contract defines `approve_partner(address)` (the deploy's
      `membership` lists it), `join` calls it as the joining agent; without it, every join is
      accepted (as the Python default did). `true` approves; `false` or a revert refuses;
-   - `leave` of oneself is always accepted; removing another member calls the root contract's
-     `approve_removal(address)` as the requesting member, and without that function it is
-     refused;
+   - `leave` is always accepted. It is the agent's own: no one removes another, as no one adds
+     another (a leave naming another member is not a valid transaction);
    - `rotate_key` by a member is always accepted. It names the agent's new node (URL and key):
      rotating a key means moving to another node, or replacing a compromised one.
+   - `update_address` by a member is always accepted. It names the agent's node's new URL, and no
+     key: the node is the same, so it gets no welcome and keeps its state. Until the change is
+     applied, the others still send to the old URL; the moved node catches up by pulling (§8).
 4. **Switch at the leader.** Let *L* be the leader whose part of τ's output holds the change. If
    the change is accepted, configuration *k* ends at *L*: τ outputs nothing after *L*'s part.
    Configuration *k*+1 starts with *L* as its **anchor**: its first round is *L*'s depth + 1, and
@@ -273,7 +279,8 @@ configuration 0, with the creator alone. `join`, `leave` and `rotate_key` transa
    after a rotation, stops taking part.
 6. **The new node joins on what the members agree on, not on one member's word.** It waits for f+1
    welcomes (of the members before the change) that agree, so at least one is from a correct
-   member. It then fetches the ledger, first from the member the agent joined through, and keeps
+   member. (The configuration itself is still taken from one welcome:
+   [an open issue](open-issues.md).) It then fetches the ledger, first from the member the agent joined through, and keeps
    the first history that checks: its first record is the deploy whose id is the contract id,
    every record is signed by its agent, its record ids hash to the welcomes' hash, and it replays
    to their state root. If a member gives a fake history, the node takes a correct member's
@@ -321,8 +328,8 @@ paper's proofs cover each configuration on its own, since membership is fixed wi
 ### Consequences
 
 - **One change at a time.** Changes made during a freeze wait for the next configuration.
-- **A disappearing member can stop a small contract for good.** Removing it needs a supermajority
-  of the current members, which in a two-member contract is both.
+- **A disappearing member can stop a small contract for good.** No one can remove it: only it can
+  leave. A contract makes progress while a supermajority of its members' nodes are reachable.
 - **Key rotation takes effect at the next switch.** Until then a stolen node key can act as one
   Byzantine miner.
 
@@ -367,14 +374,17 @@ The hosts cannot forge the guest's transactions, since every partner checks thei
 - **Events.** The guest's host sends the guest's node every reply of the contract, with the current
   members, so the guest's list of hosts stays up to date. If the host is no longer a member, the
   first member sends them.
-- **Leaving.** A guest may always leave. Its node forgets the contract at once. Removing a guest
-  calls the contract's `approve_removal`, as for a member.
+- **Leaving.** A guest may always leave. Its node forgets the contract at once. No one removes a
+  guest, as for a member.
+- **A new URL.** A guest whose node moves to a new URL sends `update_address` through a host, like
+  its other transactions. It is not a configuration change. Execution approves it for a partner or
+  a guest of the contract, and refuses anyone else's; the members record the new URL, and send the
+  guest's events there.
 
 ### Limits
 
-- A guest cannot rotate its key: it leaves and joins again from its new node.
+- A guest cannot rotate its key: to move to another node, it leaves and joins again from there.
 - A guest cannot become a partner while it is a guest: it leaves first.
-- A removed guest's node learns of it at its next transaction or read, which the host refuses.
 - A guest's node does not check what its host answers to a read; a dishonest host can lie.
   Comparing the answers of several hosts is future work.
 - Only Cordial Miners contracts take guests.
@@ -431,7 +441,7 @@ all three variants with equivocating miners.
 | D6 | No shortcut for single-member contracts |
 | D7 | Push own blocks; pull missing ones by hash |
 | D8 | Blocks carry the creator's state root |
-| D9 | A member may always leave; removing another needs the contract's `approve_removal` |
+| D9 | A member may always leave; no one removes another |
 | D10 | Guests: a contract may take guests (`approve_guest`), who use it through a host and are not miners (§11) |
 | D11 | Joins name the contract's source hash; a new node joins on f+1 members' agreed point, from any member whose history checks, and only if the source compiles to the code (§10) |
 | — | Each contract chooses its protocol; one blocklace per contract |
@@ -439,7 +449,8 @@ all three variants with equivocating miners.
 
 ## 14. Not in this version
 
-- The personal two-pointer ledger of the ssDA paper (same-contract and same-agent pointers).
+- Tools to show an agent's history from the [DAG of transactions](keys.md#11-the-dag-of-transactions)
+  to others, layer by layer, and to check what is shown.
 - Recovery of a lost root key through trusted friends, and a native
   app for the root key.
 - A timeout in eventual synchrony, and the asynchronous variant with a shared coin.

@@ -178,7 +178,12 @@ func (s *ABISet) DecodeRevert(data []byte) string {
 			if values, err := e.Inputs.Unpack(data[4:]); err == nil {
 				args := make([]string, len(values))
 				for i, v := range values {
-					b, _ := json.Marshal(toJSON(e.Inputs[i].Type, reflect.ValueOf(v)))
+					j := toJSON(e.Inputs[i].Type, reflect.ValueOf(v))
+					if t := e.Inputs[i].Type.T; t == abi.IntTy || t == abi.UintTy {
+						args[i] = j.(string) // a number, as Solidity writes it: TooMuch(101)
+						continue
+					}
+					b, _ := json.Marshal(j)
 					args[i] = string(b)
 				}
 				return e.Name + "(" + strings.Join(args, ", ") + ")"

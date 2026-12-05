@@ -83,6 +83,11 @@ type Execution interface {
 	// A host's node knows the guests of its agents' contracts.
 	Guests(agent, contract string) ([]execution.Guest, error)
 	GuestOf(agent, contract, guest string) (execution.Guest, bool, error)
+	// A guest's node adds the guest's transactions to the agent's frontier
+	// when a host reports them finalized: ExpectOwn when it sends one,
+	// ConfirmOwn when it hears of it.
+	ExpectOwn(agent string, stx identity.SignedTx) error
+	ConfirmOwn(agent string, id ethcommon.Hash) error
 }
 
 // Publisher delivers a reply to an agent's clients.

@@ -291,6 +291,13 @@ func (r *Router) RelayJoin(ctx context.Context, agent string, stx identity.Signe
 	if publish != nil && jb.Guest {
 		return "", errors.New("a guest keeps no copy of the contract to make public")
 	}
+	if jb.Guest {
+		// A guest keeps no ledger: its join joins the agent's frontier when
+		// the welcome comes (a member's comes with the history).
+		if err := r.cfg.Execution.ExpectOwn(stx.Tx.Agent.Hex(), stx); err != nil {
+			return "", err
+		}
+	}
 	// Wait for the members' welcome; then make the copy public, if the agent asked.
 	if err := r.savePending(stx.Tx.Agent, stx.Tx.Contract, pendingJoin{TxID: id.Hex(), Host: jb.Host,
 		Member: ethcommon.HexToAddress(memberAgent), SourceHash: jb.SourceHash, Publish: publish}); err != nil {

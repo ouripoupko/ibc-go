@@ -101,7 +101,7 @@ The node is now serving at `http://localhost:2611`. Check it from another termin
 
 ```sh
 curl 'http://localhost:2611/ibc/app?action=node_info'
-# {"apiVersion":1,"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d","storage":…}
+# {"apiVersion":2,"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d","storage":…}
 ```
 
 The reply is the address of the node's key, which the node uses to sign its consensus blocks.

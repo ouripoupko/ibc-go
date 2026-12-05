@@ -40,6 +40,19 @@ func (n *Navigator) AgentInfo(agent string) (map[string]any, bool, error) {
 		"credential": fields["credential"]}, true, nil
 }
 
+// AgentNode returns the URL of the agent's node, as its registration names it.
+func (n *Navigator) AgentNode(agent string) (string, error) {
+	fields, err := n.agents.Document(agent).Fields()
+	if err != nil {
+		return "", err
+	}
+	node, _ := fields["address"].(string)
+	if node == "" {
+		return "", fmt.Errorf("%w %q", ErrUnknownAgent, agent)
+	}
+	return node, nil
+}
+
 // AgentByCredential finds the agent whose root passkey has the credential id
 // (hex), so that a passkey can sign in on a new device.
 func (n *Navigator) AgentByCredential(credential string) (string, bool, error) {

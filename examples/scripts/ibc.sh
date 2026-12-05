@@ -23,7 +23,7 @@
 #                                                or a .json of its files by path (as its page copies them);
 #                                                waits for the outcome
 #   ibc.sh guest CONTRACT MEMBER_URL MEMBER_ID SOURCE   join as a guest: no copy here; calls and reads go to the member
-#   ibc.sh leave CONTRACT [MEMBER_ID]            leave a contract (or ask to remove a member)
+#   ibc.sh leave CONTRACT                        leave a contract
 #   ibc.sh public CONTRACT                       let anyone read your copy, unsigned
 #   ibc.sh private CONTRACT                      stop it
 #   ibc.sh anyone AGENT CONTRACT METHOD [VALUES_JSON] [AT]   read a public contract, unsigned, as anyone
@@ -34,8 +34,8 @@
 # Example:
 #   ibc.sh newkey && ibc.sh register
 #   C=$(ibc.sh deploy Counter '{"start": 10}')
-#   ibc.sh write "$C" increment '{"amount": 5}'     # -> 15
-#   ibc.sh read "$C" count                          # -> 15
+#   ibc.sh write "$C" increment '{"amount": 5}'     # -> "15"
+#   ibc.sh read "$C" count                          # -> "15"
 set -euo pipefail
 
 IBC_URL=${IBC_URL:-http://localhost:2611}
@@ -80,9 +80,14 @@ fail_on_error() {
     fi
 }
 
-# sign KIND CONTRACT BODY_JSON: a transaction signed with the root key.
+# sign KIND CONTRACT BODY_JSON: a transaction signed with the root key, with
+# the pointers and the source hash the node gives (get_frontier).
 sign() {
-    "$IBC_BIN" sign tx -key "$IBC_KEY" -kind "$1" -contract "$2" -body "$3"
+    local path=$AGENT frontier
+    [ -n "$2" ] && path="$AGENT/$2"
+    frontier=$(signed_get "$path" get_frontier "$2")
+    fail_on_message "$frontier"
+    "$IBC_BIN" sign tx -key "$IBC_KEY" -kind "$1" -contract "$2" -body "$3" -frontier "$frontier"
 }
 
 # query ACTION CONTRACT [BODY_JSON] [TARGET]: a query signed with the root key.
@@ -252,9 +257,8 @@ join | guest)
     ;;
 leave)
     need_key
-    contract=${1:?usage: ibc.sh leave CONTRACT [MEMBER_ID]}
-    member=${2:-$AGENT}
-    tx=$(sign leave "$contract" "$(jq -cn --arg m "$member" '{member: $m}')")
+    contract=${1:?usage: ibc.sh leave CONTRACT}
+    tx=$(sign leave "$contract" '{}')
     event=$(submit_and_wait "$contract" PUT "$AGENT" leave_contract "$tx")
     jq -c .reply <<<"$event"
     ;;

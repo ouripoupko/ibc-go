@@ -23,6 +23,7 @@ async function fakeNode() {
       const json = (v) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(v));
       const fn = (name) => ({ type: 'function', name, inputs: [], outputs: [{ name: '', type: 'string' }], stateMutability: 'nonpayable' });
       if (action === 'get_contract') return json({ id: '0xc', abis: { 'C.sol:C': [fn('good'), fn('bad')] } });
+      if (action === 'get_frontier') return json({ agentPointers: [], contractPointers: [], sourceHash: `0x${'5'.repeat(64)}` });
       // The function's name stands for its calldata.
       if (action === 'encode') return json({ data: `0x${Buffer.from(JSON.parse(body).abi.name).toString('hex')}` });
       if (action === 'contract_read') {

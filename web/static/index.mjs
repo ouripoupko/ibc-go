@@ -203,7 +203,9 @@ async function loadApps() {
   list.replaceChildren(...apps.map((a) => {
     const kinds = Object.values(a.permissions);
     const silent = [...new Set(kinds.flatMap((p) => p.functions))];
-    const what = [kinds.some((p) => p.read) ? 'reads' : null, silent.length ? `calls ${silent.join(', ')}` : null]
+    const what = [kinds.some((p) => p.read) ? 'reads' : null, silent.length ? `calls ${silent.join(', ')}` : null,
+      kinds.some((p) => p.deploy) ? 'creates contracts' : null, kinds.some((p) => p.join) ? 'joins contracts' : null,
+      kinds.some((p) => p.leave) ? 'leaves contracts' : null, kinds.some((p) => p.public) ? 'makes contracts public' : null]
       .filter(Boolean).join('; ') || 'asks for everything';
     const button = el('button', { class: 'danger' }, 'Disconnect');
     button.addEventListener('click', () => busy(button, $('#apps-status'), async () => {

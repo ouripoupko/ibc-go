@@ -9,6 +9,7 @@
        key of the user's: it has a key of its own, and asks the user's node, which asks
        the user on its approval page when needed. -->
   <button id="connect">Connect</button>
+  <button id="trust">Trust the app</button>
   <button id="deploy">Deploy a chat</button>
   <button id="post">Post</button>
   <button id="topic">Read the topic</button>
@@ -16,6 +17,8 @@
   <button id="deployPublic">Deploy a public chat</button>
   <button id="publicTopic">Read the topic as anyone</button>
   <button id="join">Join the chat</button>
+  <button id="makePublic">Make the chat public</button>
+  <button id="leave">Leave the chat</button>
   <pre id="out"></pre>
   <script type="module">
     import { Ibc, IbcApp } from './js/index.js'; // the client package, @ouripoupko/ibc
@@ -23,7 +26,7 @@
     const params = new URLSearchParams(location.search);
     const out = document.querySelector('#out');
     const log = (line) => { out.textContent += `${line}\n`; };
-    const app = await IbcApp.open(params.get('node'));
+    const app = await IbcApp.open(params.get('node'), { name: 'Test Chat' });
     let chat = params.get('chat');
     const run = (name, fn) => document.querySelector(`#${name}`).addEventListener('click', async () => {
       try {
@@ -33,6 +36,12 @@
       }
     });
     run('connect', () => app.connect());
+    // Trust, once, with the chat's source: everything without asking, but setTopic.
+    run('trust', async () => {
+      const source = { 'Chat.sol': await (await fetch('/Chat.sol')).text() };
+      const { sources } = await app.trust([{ source, exclude: ['setTopic'] }]);
+      return sources.length;
+    });
     run('deploy', async () => {
       const source = { 'Chat.sol': await (await fetch('/Chat.sol')).text() };
       chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });
@@ -61,6 +70,8 @@
       }
     });
     run('publicTopic', () => Ibc.publicRead(app.node, app.agent, chat, 'topic'));
+    run('makePublic', () => app.setPublic(chat, true));
+    run('leave', () => app.leave(chat));
     window.appReady = true;
   </script>
 </body>

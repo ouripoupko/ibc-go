@@ -151,7 +151,7 @@ func TestNavigatorAppliesRecordsInOrder(t *testing.T) {
 	}
 	replies := out.wait(t, 22)
 	for i, r := range replies[2:] {
-		if want := json.Number(fmt.Sprint(8 + i)); decoded(t, registryABIs(t), "setValue", r.Reply) != want {
+		if want := fmt.Sprint(8 + i); decoded(t, registryABIs(t), "setValue", r.Reply) != want {
 			t.Fatalf("write #%d replied %v, want %v (records applied out of order?)", i+2, r.Reply, want)
 		}
 		if r.Request != fmt.Sprintf("h%d", i+2) || r.StateRoot == "" {
@@ -186,7 +186,7 @@ func TestNavigatorIgnoresRedeliveryAndRejectsGaps(t *testing.T) {
 	if got := out.wait(t, 4); len(got) != 4 {
 		t.Fatalf("%d replies, want 4: %+v", len(got), got)
 	}
-	if decoded(t, registryABIs(t), "setValue", replies[2].Reply) != json.Number("8") || decoded(t, registryABIs(t), "setValue", replies[3].Reply) != json.Number("9") {
+	if decoded(t, registryABIs(t), "setValue", replies[2].Reply) != "8" || decoded(t, registryABIs(t), "setValue", replies[3].Reply) != "9" {
 		t.Fatalf("replies = %+v", replies[2:])
 	}
 }
@@ -331,10 +331,10 @@ func TestNavigatorRecoverAfterCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	replies = out.wait(t, 2)
-	if replies[0].Request != "h3" || replies[0].StateRoot != wantRoot || decoded(t, registryABIs(t), "setValue", replies[0].Reply) != json.Number("9") {
+	if replies[0].Request != "h3" || replies[0].StateRoot != wantRoot || decoded(t, registryABIs(t), "setValue", replies[0].Reply) != "9" {
 		t.Fatalf("re-applied #3 = %+v, want root %s and reply 9", replies[0], wantRoot)
 	}
-	if replies[1].Request != "h4" || decoded(t, registryABIs(t), "setValue", replies[1].Reply) != json.Number("10") {
+	if replies[1].Request != "h4" || decoded(t, registryABIs(t), "setValue", replies[1].Reply) != "10" {
 		t.Fatalf("applied #4 = %+v", replies[1])
 	}
 	fields, _ := contractDoc(db).Fields()
@@ -358,7 +358,7 @@ func TestNavigatorClosesIdleContracts(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	mustSubmit(t, n, indexed(writeRecord(t, bob, "setValue", `{"value": 1}`, "20240102030500000000"), 2))
-	if r := out.wait(t, 3)[2]; decoded(t, registryABIs(t), "setValue", r.Reply) != json.Number("8") {
+	if r := out.wait(t, 3)[2]; decoded(t, registryABIs(t), "setValue", r.Reply) != "8" {
 		t.Fatalf("after reopening: reply %v, want 8", r.Reply)
 	}
 }

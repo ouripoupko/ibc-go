@@ -247,8 +247,9 @@ func (m *Miner) inMempool(id ethcommon.Hash) bool {
 }
 
 // txAllowed applies the payload rules of §5 that do not depend on the block.
-// Calls and a guest's own leave may come from agents that are not members:
-// guests, whom execution knows (it refuses calls from anyone else).
+// Calls, and a guest's own leave and address update, may come from agents
+// that are not members: guests, whom execution knows (it refuses them from
+// anyone else).
 func (m *Miner) txAllowed(stx identity.SignedTx, id ethcommon.Hash, cfg *Config) error {
 	tx := stx.Tx
 	if tx.Kind == identity.KindDeploy {
@@ -267,13 +268,7 @@ func (m *Miner) txAllowed(stx identity.SignedTx, id ethcommon.Hash, cfg *Config)
 			return fmt.Errorf("%s is already a member", tx.Agent.Hex())
 		}
 	case identity.KindCall:
-	case identity.KindLeave:
-		if !member {
-			body, err := tx.ParseBody()
-			if err != nil || body.(*identity.LeaveBody).Member != tx.Agent {
-				return fmt.Errorf("%s is not a member", tx.Agent.Hex())
-			}
-		}
+	case identity.KindLeave, identity.KindUpdateAddress: // a member's, or a guest's
 	default:
 		if !member {
 			return fmt.Errorf("%s is not a member", tx.Agent.Hex())
@@ -283,16 +278,15 @@ func (m *Miner) txAllowed(stx identity.SignedTx, id ethcommon.Hash, cfg *Config)
 }
 
 // ConfigChange reports whether a transaction changes the configuration cfg:
-// a member's join, a member's leave or removal, or a key rotation. A guest's
-// join and leave are ordinary transactions.
+// a member's join, leave or address update, or a key rotation. A guest's
+// join, leave and address update are ordinary transactions.
 func ConfigChange(stx identity.SignedTx, cfg *Config) bool {
 	switch stx.Tx.Kind {
 	case identity.KindJoin:
 		body, err := stx.Tx.ParseBody()
 		return err == nil && !body.(*identity.JoinBody).Guest
-	case identity.KindLeave:
-		body, err := stx.Tx.ParseBody()
-		return err == nil && cfg.IsMember(body.(*identity.LeaveBody).Member)
+	case identity.KindLeave, identity.KindUpdateAddress:
+		return cfg.IsMember(stx.Tx.Agent)
 	case identity.KindRotateKey:
 		return true
 	}
@@ -656,11 +650,18 @@ func (m *Miner) switchConfig(leader *Block, accepted []*change) error {
 		case *identity.JoinBody:
 			next.Members = append(next.Members, Member{Agent: c.Tx.Tx.Agent, NodeKey: b.NodeKey, Node: b.Node})
 		case *identity.LeaveBody:
-			next.Members = slices.DeleteFunc(next.Members, func(mb Member) bool { return mb.Agent == b.Member })
+			next.Members = slices.DeleteFunc(next.Members, func(mb Member) bool { return mb.Agent == c.Tx.Tx.Agent })
 		case *identity.RotateKeyBody:
 			for i := range next.Members {
 				if next.Members[i].Agent == c.Tx.Tx.Agent {
 					next.Members[i].NodeKey = b.NodeKey
+					next.Members[i].Node = b.Node
+				}
+			}
+		case *identity.UpdateAddressBody:
+			// The same node at a new URL: same key, so no welcome.
+			for i := range next.Members {
+				if next.Members[i].Agent == c.Tx.Tx.Agent {
 					next.Members[i].Node = b.Node
 				}
 			}

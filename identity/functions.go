@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"slices"
@@ -15,11 +14,11 @@ import (
 const (
 	ApprovePartner = "approve_partner"
 	ApproveGuest   = "approve_guest"
-	ApproveRemoval = "approve_removal"
 )
 
-// MembershipFunctions are the membership functions, in order.
-var MembershipFunctions = []string{ApprovePartner, ApproveGuest, ApproveRemoval}
+// MembershipFunctions are the membership functions, in order. There is none
+// for leaving: an agent always may, and no one removes another.
+var MembershipFunctions = []string{ApprovePartner, ApproveGuest}
 
 // MembershipSignature is a membership function's signature.
 func MembershipSignature(name string) string { return name + "(address)" }
@@ -77,18 +76,4 @@ func checkSignatures(what string, functions []string) error {
 		}
 	}
 	return nil
-}
-
-// Allows reports whether the grant lets the node make a call with this
-// data: whether its selector is one of the grant's functions'.
-func (g Grant) Allows(data []byte) bool {
-	if len(data) < 4 {
-		return false
-	}
-	for _, f := range g.Functions {
-		if bytes.Equal(Selector(f), data[:4]) {
-			return true
-		}
-	}
-	return false
 }

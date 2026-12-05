@@ -101,8 +101,9 @@ func TestToolchain(t *testing.T) {
 	if _, err := tc.Compile(ctx, one("reads"), ""); !IsSourceError(err) || !strings.Contains(err.Error(), "elsewhere.sol") {
 		t.Errorf("compile that read another file: %v", err)
 	}
-	if _, err := tc.Compile(ctx, identity.Sources{"/abs.sol": "contract A {}"}, ""); err == nil {
-		t.Error("compiled a source with an absolute path")
+	// Any name, as solc takes it: an absolute one is a name, not a file on disk.
+	if r, err := tc.Compile(ctx, identity.Sources{"/abs.sol": "contract A {}"}, ""); err != nil || r.Contract != "/abs.sol:A" {
+		t.Errorf("compile of a source named /abs.sol = %+v, %v", r, err)
 	}
 }
 

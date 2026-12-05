@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,10 @@ type client struct {
 	writer  identity.KeySigner // the root key, as a signer
 	agent   string             // the root key's address
 	events  chan map[string]any
+	hang    *atomic.Bool // while set, the node accepts requests but never answers
+	offline *atomic.Bool // while set, the node refuses other nodes' messages (it is down for them)
+	gone    *atomic.Bool // set when the node moved: its old URL answers nothing but errors
+	handler http.Handler // the node's, to serve it at another URL
 }
 
 func newClient(t *testing.T) *client {
@@ -49,25 +54,45 @@ func newClient(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(n.Handler())
+	hang, gone, offline, release := new(atomic.Bool), new(atomic.Bool), new(atomic.Bool), make(chan struct{})
+	handler := n.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			<-release // like a suspended phone: the connection is open, no answer comes
+			return
+		}
+		if gone.Load() {
+			http.Error(w, "moved", http.StatusServiceUnavailable)
+			return
+		}
+		if offline.Load() && r.URL.Query().Get("action") == "a2a_consent" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { _ = n.Close() })
+	t.Cleanup(func() { close(release) })
 	key, err := crypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &client{t: t, url: srv.URL, nodeKey: n.NodeKey(), key: key, writer: identity.Secp256k1Signer{Key: key}, agent: identity.Address(key).Hex(),
-		events: make(chan map[string]any, 100)}
+		events: make(chan map[string]any, 100), hang: hang, gone: gone, offline: offline, handler: handler}
 	c.openStream()
 	return c
 }
 
-// sign signs a transaction of the user.
+// sign signs a transaction of the user, with the pointers and the source
+// hash its node gives (get_frontier), as the node's page does.
 func (c *client) sign(kind, contract string, body any) identity.SignedTx {
 	c.t.Helper()
 	raw, _ := json.Marshal(body)
+	f := c.frontier(contract)
 	stx, err := identity.SignTx(identity.Transaction{Contract: contract, Kind: kind, Agent: identity.Address(c.key),
-		Nonce: identity.NewNonce(), Body: string(raw)}, c.writer)
+		Nonce: identity.NewNonce(), Body: string(raw), AgentPointers: f.AgentPointers,
+		ContractPointers: f.ContractPointers, SourceHash: f.SourceHash}, c.writer)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -262,21 +287,13 @@ func (c *client) write(contract, method string, values map[string]any) any {
 func (c *client) connectApp(appKey *ecdsa.PrivateKey, codeHash ethcommon.Hash, read bool, functions ...string) any {
 	c.t.Helper()
 	agent := identity.Address(c.key)
-	consent, err := identity.SignConsent(identity.Consent{Agent: agent, App: "https://app.example",
-		AppKey: identity.PublicKey(appKey), SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()}, c.writer)
+	consent, grants, err := identity.SignPermission(identity.Consent{Agent: agent, App: "https://app.example",
+		AppKey: identity.PublicKey(appKey), SourceHash: codeHash, Read: read, Functions: functions, Nonce: identity.NewNonce()},
+		ethcommon.HexToAddress(c.nodeKey), c.writer)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	body := map[string]any{"consent": consent}
-	if len(functions) > 0 {
-		grant, err := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
-			SourceHash: codeHash, Functions: functions, Nonce: identity.NewNonce()}, c.writer)
-		if err != nil {
-			c.t.Fatal(err)
-		}
-		body["grant"] = grant
-	}
-	return c.request("PUT", "register_app", "", "", body)
+	return c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grants": grants})
 }
 
 // appWrite asks the node, as the app, to call method silently; the node signs
@@ -328,21 +345,21 @@ func TestCounter(t *testing.T) {
 	counter, reply := c.deploy("Counter", map[string]any{"start": 10})
 	expect(t, "deploy", reply, `true`)
 
-	expect(t, "increment(5)", c.write(counter, "increment", map[string]any{"amount": 5}), `15`)
+	expect(t, "increment(5)", c.write(counter, "increment", map[string]any{"amount": 5}), `"15"`)
 	expect(t, "increment(0)", c.write(counter, "increment", map[string]any{"amount": 0}),
 		`"execution reverted: amount must be positive"`)
-	expect(t, "count", c.read(counter, "count", nil), `15`)
-	expect(t, "myContribution", c.read(counter, "myContribution", nil), `5`)
+	expect(t, "count", c.read(counter, "count", nil), `"15"`)
+	expect(t, "myContribution", c.read(counter, "myContribution", nil), `"5"`)
 	expect(t, "owner", c.read(counter, "owner", nil), fmt.Sprintf("%q", c.agent))
 	// The getter of a public mapping has an unnamed parameter: key "0".
-	expect(t, "contributions", c.read(counter, "contributions", map[string]any{"0": c.agent}), `5`)
+	expect(t, "contributions", c.read(counter, "contributions", map[string]any{"0": c.agent}), `"5"`)
 	// A read-only call of a write method changes nothing.
 	// A read runs only view and pure functions.
 	expect(t, "read increment", c.read(counter, "increment", map[string]any{"amount": 100}),
 		`{"message":"increment changes state: send it as a transaction (contract_write)"}`)
-	expect(t, "count after read", c.read(counter, "count", nil), `15`)
+	expect(t, "count after read", c.read(counter, "count", nil), `"15"`)
 	expect(t, "reset", c.write(counter, "reset", nil), `null`)
-	expect(t, "count after reset", c.read(counter, "count", nil), `0`)
+	expect(t, "count after reset", c.read(counter, "count", nil), `"0"`)
 	expect(t, "missing argument", c.write(counter, "increment", nil), `{"message":"increment: missing argument \"amount\""}`)
 	// An event says when a call failed: a function may return a string too.
 	stx := c.sign(identity.KindCall, counter, map[string]any{"data": "0x12345678"})
@@ -365,12 +382,12 @@ func TestPoll(t *testing.T) {
 
 	poll, reply := c.deploy("Poll", map[string]any{"text": "Lunch?", "choices": []string{"pizza", "salad", "soup"}})
 	expect(t, "deploy", reply, `true`)
-	expect(t, "vote(1)", c.write(poll, "vote", map[string]any{"option": 1}), `1`)
+	expect(t, "vote(1)", c.write(poll, "vote", map[string]any{"option": 1}), `"1"`)
 	expect(t, "vote again", c.write(poll, "vote", map[string]any{"option": 2}), `"execution reverted: AlreadyVoted(1)"`)
 	expect(t, "vote(7)", c.write(poll, "vote", map[string]any{"option": 7}), `"execution reverted: NoSuchOption(7, 3)"`)
-	expect(t, "results", c.read(poll, "results", nil), `["Lunch?",["pizza","salad","soup"],[0,1,0]]`)
-	expect(t, "myVote", c.read(poll, "myVote", nil), `[true,1]`)
-	expect(t, "voters", c.read(poll, "voters", nil), `1`)
+	expect(t, "results", c.read(poll, "results", nil), `["Lunch?",["pizza","salad","soup"],["0","1","0"]]`)
+	expect(t, "myVote", c.read(poll, "myVote", nil), `[true,"1"]`)
+	expect(t, "voters", c.read(poll, "voters", nil), `"1"`)
 }
 
 func TestBoard(t *testing.T) {
@@ -380,8 +397,8 @@ func TestBoard(t *testing.T) {
 	expect(t, "deploy", reply, `true`)
 	alice := c.agent
 
-	expect(t, "post", c.write(board, "post", map[string]any{"text": "hello ibc"}), `0`)
-	expect(t, "post", c.write(board, "post", map[string]any{"text": "second post"}), `1`)
+	expect(t, "post", c.write(board, "post", map[string]any{"text": "hello ibc"}), `"0"`)
+	expect(t, "post", c.write(board, "post", map[string]any{"text": "second post"}), `"1"`)
 	expect(t, "empty post", c.write(board, "post", map[string]any{"text": ""}), `"execution reverted: empty post"`)
 
 	post, ok := c.read(board, "getPost", map[string]any{"id": 0}).(map[string]any)
@@ -392,8 +409,8 @@ func TestBoard(t *testing.T) {
 	if !ok || len(latest) != 2 || latest[0].(map[string]any)["text"] != "second post" {
 		t.Errorf("latest(5) = %v", latest)
 	}
-	expect(t, "myPosts", c.read(board, "myPosts", nil), `[0,1]`)
-	expect(t, "count", c.read(board, "count", nil), `2`)
+	expect(t, "myPosts", c.read(board, "myPosts", nil), `["0","1"]`)
+	expect(t, "count", c.read(board, "count", nil), `"2"`)
 	expect(t, "whoAmI", c.read(board, "whoAmI", nil), fmt.Sprintf("%q", alice))
 	expect(t, "getPost(9)", c.read(board, "getPost", map[string]any{"id": 9}), `{"error":"execution reverted: no such post"}`)
 }
@@ -414,8 +431,8 @@ func TestChat(t *testing.T) {
 	}
 	expect(t, "connect the app", c.connectApp(app, chatCode, true, "post(string)", "like(uint256)"), `true`)
 
-	expect(t, "silent post", c.appWrite(app, chat, "post", map[string]any{"text": "hi"}), `0`)
-	expect(t, "silent like", c.appWrite(app, chat, "like", map[string]any{"id": 0}), `1`)
+	expect(t, "silent post", c.appWrite(app, chat, "post", map[string]any{"text": "hi"}), `"0"`)
+	expect(t, "silent like", c.appWrite(app, chat, "like", map[string]any{"id": 0}), `"1"`)
 	expect(t, "silent read", c.appRead(app, chat, "topic", nil), `"lunch"`)
 	expect(t, "silent setTopic", c.appWrite(app, chat, "setTopic", map[string]any{"newTopic": "dinner"}),
 		`{"message":"calling setTopic(string) needs your approval on your node's page"}`)
@@ -433,22 +450,55 @@ func TestChat(t *testing.T) {
 	expect(t, "reads off", c.connectApp(app, chatCode, false, "post(string)"), `true`)
 	expect(t, "read with reads off", c.appRead(app, chat, "topic", nil),
 		`{"message":"reading this contract needs your approval on your node's page"}`)
-	expect(t, "post still silent", c.appWrite(app, chat, "post", map[string]any{"text": "again"}), `1`)
+	expect(t, "post still silent", c.appWrite(app, chat, "post", map[string]any{"text": "again"}), `"1"`)
 
-	// A grant names functions the consent does not: refused.
+	// A grant for a function the consent does not name: refused; and a
+	// missing grant: refused.
 	bad, _ := identity.NewP256Key()
 	agent := identity.Address(c.key)
-	consent, _ := identity.SignConsent(identity.Consent{Agent: agent, App: "https://app.example", AppKey: identity.PublicKey(bad),
-		SourceHash: chatCode, Read: true, Functions: []string{"post(string)"}, Nonce: "n"}, c.writer)
-	grant, _ := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
-		SourceHash: chatCode, Functions: []string{"post(string)", "setTopic(string)"}, Nonce: "n"}, c.writer)
-	got := c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grant": grant})
-	if !strings.Contains(fmt.Sprint(got), "does not match") {
-		t.Errorf("mismatched grant: %v", got)
+	consent, grants, _ := identity.SignPermission(identity.Consent{Agent: agent, App: "https://app.example", AppKey: identity.PublicKey(bad),
+		SourceHash: chatCode, Read: true, Functions: []string{"post(string)"}, Nonce: "n"}, ethcommon.HexToAddress(c.nodeKey), c.writer)
+	extra, _ := identity.CertifyGrant(identity.Grant{Agent: agent, NodeKey: ethcommon.HexToAddress(c.nodeKey),
+		SourceHash: chatCode, Kind: identity.KindCall, Function: "setTopic(string)", Nonce: "n"}, c.writer)
+	got := c.request("PUT", "register_app", "", "", map[string]any{"consent": consent, "grants": append(grants, extra)})
+	if !strings.Contains(fmt.Sprint(got), "does not ask for") {
+		t.Errorf("an extra grant: %v", got)
+	}
+	got = c.request("PUT", "register_app", "", "", map[string]any{"consent": consent})
+	if !strings.Contains(fmt.Sprint(got), "needs a grant") {
+		t.Errorf("a missing grant: %v", got)
 	}
 }
 
 // getContract returns the user's summary of a contract.
+// frontierReply is the node's reply to get_frontier.
+type frontierReply struct {
+	AgentPointers    []ethcommon.Hash `json:"agentPointers"`
+	ContractPointers []ethcommon.Hash `json:"contractPointers"`
+	SourceHash       ethcommon.Hash   `json:"sourceHash"`
+}
+
+// frontier asks the user's node what goes in its next transaction in contract.
+func (c *client) frontier(contract string) frontierReply {
+	c.t.Helper()
+	auth, _ := json.Marshal(c.query(c.writer, identity.Address(c.key), "get_frontier", contract, nil))
+	path := c.agent
+	if contract != "" {
+		path += "/" + contract
+	}
+	resp, err := http.Get(c.url + "/ibc/app/" + path + "?" + url.Values{"action": {"get_frontier"}, "auth": {string(auth)}}.Encode())
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	var f frontierReply
+	if err := json.Unmarshal(data, &f); err != nil {
+		c.t.Fatalf("get_frontier: %v (%s)", err, data)
+	}
+	return f
+}
+
 func (c *client) getContract(contract string) map[string]any {
 	c.t.Helper()
 	auth, _ := json.Marshal(c.query(c.writer, identity.Address(c.key), "get_contract", contract, nil))
@@ -491,7 +541,7 @@ func TestChatGuest(t *testing.T) {
 	alice.register()
 	bob.register()
 	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
-	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `0`)
+	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `"0"`)
 
 	expect(t, "bob joins as a guest", bob.joinAsGuest(alice, chat, "Chat"), `true`)
 	if s := bob.getContract(chat); s["role"] != "guest" || s["name"] != "Chat" || len(s["hosts"].([]any)) != 1 {
@@ -502,8 +552,8 @@ func TestChatGuest(t *testing.T) {
 	}
 
 	// Bob posts and reads through alice's node, as himself.
-	expect(t, "bob posts", bob.write(chat, "post", map[string]any{"text": "hello from a guest"}), `1`)
-	expect(t, "bob reads", bob.read(chat, "count", nil), `2`)
+	expect(t, "bob posts", bob.write(chat, "post", map[string]any{"text": "hello from a guest"}), `"1"`)
+	expect(t, "bob reads", bob.read(chat, "count", nil), `"2"`)
 	latest := alice.read(chat, "latest", map[string]any{"limit": 1}).([]any)[0].(map[string]any)
 	if latest["author"] != bob.agent || latest["text"] != "hello from a guest" {
 		t.Errorf("latest = %v", latest)
@@ -514,14 +564,14 @@ func TestChatGuest(t *testing.T) {
 	data, _ := alice.encode(chat, "post", map[string]any{"text": "welcome"})
 	stx := alice.sign(identity.KindCall, chat, map[string]any{"data": data})
 	id := alice.request("POST", "contract_write", chat, "post", stx)
-	expect(t, "bob hears alice's post", bob.await(id)["reply"], `2`)
+	expect(t, "bob hears alice's post", bob.await(id)["reply"], `"2"`)
 
 	// Bob's app posts silently: bob's node signs, under bob's grant.
 	chatCode := identity.SourceHash(source(t, "Chat"))
 	app, _ := identity.NewP256Key()
 	expect(t, "connect bob's app", bob.connectApp(app, chatCode, true, "post(string)"), `true`)
-	expect(t, "silent post by a guest", bob.appWrite(app, chat, "post", map[string]any{"text": "from the app"}), `3`)
-	expect(t, "the app reads", bob.appRead(app, chat, "count", nil), `4`)
+	expect(t, "silent post by a guest", bob.appWrite(app, chat, "post", map[string]any{"text": "from the app"}), `"3"`)
+	expect(t, "the app reads", bob.appRead(app, chat, "count", nil), `"4"`)
 
 	// A contract without approve_guest takes no guests.
 	counter, _ := alice.deploy("Counter", map[string]any{"start": 1})
@@ -529,10 +579,147 @@ func TestChatGuest(t *testing.T) {
 	expect(t, "no Counter for bob", bob.getContract(counter), `{}`)
 
 	// Bob leaves: his node forgets the contract.
-	leave := bob.sign(identity.KindLeave, chat, map[string]any{"member": bob.agent})
+	leave := bob.sign(identity.KindLeave, chat, map[string]any{})
 	expect(t, "bob leaves", bob.await(bob.request("PUT", "leave_contract", chat, "", leave))["reply"], `true`)
 	expect(t, "bob's read after leaving", bob.read(chat, "count", nil), `{"message":"no such contract"}`)
-	expect(t, "alice's count", alice.read(chat, "count", nil), `4`)
+	expect(t, "alice's count", alice.read(chat, "count", nil), `"4"`)
+}
+
+// move serves the user's node at a new URL, and leaves nothing at the old
+// one; the user registers there again. The event stream, already open,
+// stays.
+func (c *client) move() {
+	c.t.Helper()
+	srv := httptest.NewServer(c.handler)
+	c.t.Cleanup(srv.Close)
+	c.gone.Store(true)
+	c.url = srv.URL
+	c.register()
+}
+
+// updateAddress tells the contract's partners the node's new URL.
+func (c *client) updateAddress(contract string) any {
+	c.t.Helper()
+	stx := c.sign(identity.KindUpdateAddress, contract, map[string]any{"node": c.url})
+	return c.await(c.request("PUT", "update_address", "", "", stx))["reply"]
+}
+
+// joinAsPartner asks host, on its node, to let the user join a contract of
+// the example name as a full partner; it returns the reply of the join.
+func (c *client) joinAsPartner(host *client, contract, name string) any {
+	c.t.Helper()
+	stx := c.sign(identity.KindJoin, contract, map[string]any{"node": c.url, "nodeKey": c.nodeKey,
+		"sourceHash": identity.SourceHash(source(c.t, name)).Hex()})
+	id := c.request("PUT", "join_contract", "", "", map[string]any{"tx": stx.Tx, "signature": stx.Signature,
+		"partner": map[string]any{"address": host.url, "agent": host.agent}})
+	return c.await(id)["reply"]
+}
+
+// post writes a post as c, and returns the request id, for others to await.
+func (c *client) post(contract, text string) any {
+	c.t.Helper()
+	data, _ := c.encode(contract, "post", map[string]any{"text": text})
+	stx := c.sign(identity.KindCall, contract, map[string]any{"data": data})
+	return c.request("POST", "contract_write", contract, "post", stx)
+}
+
+// A partner and a guest move their nodes to new URLs: each tells the
+// contract with an update_address, and both keep working.
+func TestUpdateAddress(t *testing.T) {
+	alice, bob, carol := newClient(t), newClient(t), newClient(t)
+	for _, c := range []*client{alice, bob, carol} {
+		c.register()
+	}
+	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+	expect(t, "bob joins as a partner", bob.joinAsPartner(alice, chat, "Chat"), `true`)
+	expect(t, "carol joins as a guest", carol.joinAsGuest(alice, chat, "Chat"), `true`)
+
+	// Bob, a partner, moves.
+	bob.move()
+	expect(t, "bob updates his address", bob.updateAddress(chat), `true`)
+	id := alice.post(chat, "from alice")
+	expect(t, "bob hears alice", bob.await(id)["reply"], `"0"`)
+	id = bob.post(chat, "from bob")
+	expect(t, "alice hears bob", alice.await(id)["reply"], `"1"`)
+
+	// Carol, a guest, moves.
+	carol.move()
+	expect(t, "carol updates her address", carol.updateAddress(chat), `true`)
+	id = alice.post(chat, "to carol")
+	expect(t, "carol hears alice", carol.await(id)["reply"], `"2"`)
+	expect(t, "carol posts", carol.write(chat, "post", map[string]any{"text": "from carol"}), `"3"`)
+	expect(t, "bob reads", bob.read(chat, "count", nil), `"4"`)
+
+	// A guest updates its address, not its key.
+	other, _ := crypto.GenerateKey()
+	rotate := carol.sign(identity.KindRotateKey, chat, map[string]any{"node": carol.url, "nodeKey": identity.Address(other).Hex()})
+	if got := carol.request("PUT", "rotate_key", "", "", rotate); !strings.Contains(fmt.Sprint(got), "leave, and join again") {
+		t.Errorf("a guest's rotate_key: %v", got)
+	}
+}
+
+// sendJoin sends the user's join, through host's node, and returns its id
+// without waiting for the outcome.
+func (c *client) sendJoin(host *client, contract, name string, guest bool) any {
+	c.t.Helper()
+	body := map[string]any{"node": c.url, "nodeKey": c.nodeKey, "sourceHash": identity.SourceHash(source(c.t, name)).Hex()}
+	if guest {
+		body["guest"], body["host"] = true, host.agent
+	}
+	stx := c.sign(identity.KindJoin, contract, body)
+	return c.request("PUT", "join_contract", "", "", map[string]any{"tx": stx.Tx, "signature": stx.Signature,
+		"partner": map[string]any{"address": host.url, "agent": host.agent}})
+}
+
+// A joining node that is down when the members welcome it still joins once
+// it is back: the welcome is not lost for good.
+func TestJoinSurvivesLostWelcome(t *testing.T) {
+	for _, guest := range []bool{false, true} {
+		name := map[bool]string{false: "partner", true: "guest"}[guest]
+		t.Run(name, func(t *testing.T) {
+			alice, bob := newClient(t), newClient(t)
+			alice.register()
+			bob.register()
+			chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+
+			// Bob's node sends the join, then is down for other nodes: the
+			// members decide while it cannot hear them.
+			bob.offline.Store(true)
+			id := bob.sendJoin(alice, chat, "Chat", guest)
+			expect(t, "alice decides", alice.await(id)["reply"], `true`)
+			time.Sleep(500 * time.Millisecond) // the welcome is sent, and refused
+			bob.offline.Store(false)
+
+			expect(t, "bob's join completes", bob.await(id)["reply"], `true`)
+			id = alice.post(chat, "after the join")
+			expect(t, "alice's post", alice.await(id)["reply"], `"0"`)
+			expect(t, "bob reads", bob.read(chat, "count", nil), `"1"`)
+		})
+	}
+}
+
+// A guest whose node accepts connections but never answers (a suspended
+// phone) must not hold up what the host sends to anyone else.
+func TestSilentGuestDoesNotDelayOthers(t *testing.T) {
+	alice, bob, carol := newClient(t), newClient(t), newClient(t)
+	for _, c := range []*client{alice, bob, carol} {
+		c.register()
+	}
+	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
+	expect(t, "bob joins as a guest", bob.joinAsGuest(alice, chat, "Chat"), `true`)
+	expect(t, "carol joins as a guest", carol.joinAsGuest(alice, chat, "Chat"), `true`)
+
+	bob.hang.Store(true)
+	for i := range 3 {
+		data, _ := alice.encode(chat, "post", map[string]any{"text": fmt.Sprint("post ", i)})
+		stx := alice.sign(identity.KindCall, chat, map[string]any{"data": data})
+		id := alice.request("POST", "contract_write", chat, "post", stx)
+		start := time.Now()
+		expect(t, "carol hears alice's post", carol.await(id)["reply"], fmt.Sprintf(`"%d"`, i))
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("post %d reached carol after %v", i, d)
+		}
+	}
 }
 
 // publicRead is anyone's read of a public contract: no key, no signature.
@@ -572,13 +759,13 @@ func TestChatPublic(t *testing.T) {
 	alice.register()
 	bob.register()
 	chat, _ := alice.deploy("Chat", map[string]any{"initialTopic": "lunch"})
-	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `0`)
+	expect(t, "alice posts", alice.write(chat, "post", map[string]any{"text": "hi"}), `"0"`)
 
 	expect(t, "private by default", publicRead(t, alice.url, alice.agent, chat, "topic", nil),
 		fmt.Sprintf(`{"message":"agent %s has no public contract %s"}`, alice.agent, chat))
 	expect(t, "alice makes it public", alice.setPublic(chat, true), `true`)
 	expect(t, "anyone reads the topic", publicRead(t, alice.url, alice.agent, chat, "topic", nil), `"lunch"`)
-	expect(t, "anyone counts", publicRead(t, alice.url, alice.agent, chat, "count", nil), `1`)
+	expect(t, "anyone counts", publicRead(t, alice.url, alice.agent, chat, "count", nil), `"1"`)
 	expect(t, "but not the messages", publicRead(t, alice.url, alice.agent, chat, "latest", map[string]any{"limit": 1}),
 		`{"error":"execution reverted: sign in to read the messages"}`)
 	expect(t, "nor posts", publicRead(t, alice.url, alice.agent, chat, "post", map[string]any{"text": "spam"}),

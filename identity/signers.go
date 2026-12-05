@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"slices"
 
 	ethcommon "github.com/ethereum/go-ethereum/common"
@@ -85,24 +85,22 @@ func (s WebAuthnSigner) SignDigest(digest ethcommon.Hash) (Envelope, error) {
 		AuthenticatorData: ad, ClientDataJSON: string(cd)}, nil
 }
 
-// SignBatch signs several digests with one signature, and returns one
-// envelope for each, in the same order.
+// SignBatch signs several digests with one signature, over the root of
+// their Merkle tree, and returns one envelope for each, in the same order,
+// with its proof.
 func SignBatch(s KeySigner, digests ...ethcommon.Hash) ([]Envelope, error) {
-	if len(digests) == 0 || len(digests) > maxBatch {
-		return nil, errors.New("a batch signs 1 to 16 messages")
+	if len(digests) == 0 || len(digests) > 1<<maxProof {
+		return nil, fmt.Errorf("a batch signs 1 to %d messages", 1<<maxProof)
 	}
-	h, err := BatchHash(digests)
+	root, proofs := MerkleTree(digests)
+	env, err := s.SignDigest(root)
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.SignDigest(h)
-	if err != nil {
-		return nil, err
-	}
-	env.Batch = slices.Clone(digests)
 	out := make([]Envelope, len(digests))
 	for i := range out {
 		out[i] = env
+		out[i].Proof = proofs[i]
 	}
 	return out, nil
 }

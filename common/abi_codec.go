@@ -27,7 +27,9 @@ import (
 //   - arrays / slices: JSON array. Tuples: JSON object keyed by component name.
 //
 // Output conventions:
-//   - integers: json.Number (exact, serialised as a JSON number).
+//   - integers: a decimal string ("12"), whatever their size, as Ethereum's
+//     JSON-RPC sends quantities as strings: JavaScript's JSON numbers lose
+//     precision above 2^53.
 //   - address: checksummed hex string. bytes / bytesN: 0x-prefixed hex string.
 //   - arrays / slices: []any. Tuples: map[string]any keyed by component name.
 
@@ -222,12 +224,12 @@ func toJSON(t abi.Type, v reflect.Value) any {
 	case abi.IntTy, abi.UintTy:
 		switch n := v.Interface().(type) {
 		case *big.Int:
-			return json.Number(n.String())
+			return n.String()
 		}
 		if t.T == abi.IntTy {
-			return json.Number(strconv.FormatInt(v.Int(), 10))
+			return strconv.FormatInt(v.Int(), 10)
 		}
-		return json.Number(strconv.FormatUint(v.Uint(), 10))
+		return strconv.FormatUint(v.Uint(), 10)
 	case abi.BoolTy, abi.StringTy:
 		return v.Interface()
 	case abi.AddressTy:

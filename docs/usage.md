@@ -48,8 +48,9 @@ Two keys sign in your name ([Identity and keys](keys.md) has the design):
 - **Your root key** is your identity. It stays on your device: in the web interface it is a
   *passkey*, kept in your phone's or computer's security hardware. It signs everything you approve:
   your registration, each transaction, and what you let apps do.
-- **Your node's key** belongs to your node. It signs consensus blocks, and the calls you let apps
-  make without asking you, and nothing else: partners refuse anything else it signs in your name.
+- **Your node's key** belongs to your node. It signs consensus blocks, and the calls, deploys, joins
+  and leaves you let apps make without asking you, and nothing else: partners refuse anything else it
+  signs in your name.
 
 From the shell, the `ibc` program keeps the root key in a file instead:
 
@@ -118,19 +119,21 @@ An app on another site never holds your keys. It has a key of its own, and works
    you are new, create your identity there. You approve, and the app learns your agent id, nothing
    more: it may do nothing without asking you yet. An app may skip this step; its first request then
    connects it.
-1. **The first time it uses a contract code** (when it creates or joins a contract, for example), it
-   opens your node's **approval page**. You see what it asks (and the code, if you want), and choose what it may
-   do without asking you:
-   - **read these contracts:** on by default;
-   - **call these functions:** all on by default; untick the ones you want it to ask you about
-     each time. Your node signs the ticked calls for you.
-
-   You approve with your passkey, once. When the app asks you to join a contract, it sends the
-   contract's source: you read it, and approve the join and these permissions together.
-2. **From then on**, it reads and makes the calls you ticked without asking you. Creating or joining
-   another contract of the same source needs only your approval of the deploy or the join itself.
-3. **For anything else**, a transfer for example, it opens the approval page again, and you sign that
-   transaction with your passkey.
+1. **Trusting the app.** An app usually asks you once to trust it, with the contract code it uses
+   ("Trust wishes.example.com?"). By default it may then, without asking you: read your contracts
+   of that code, call their functions, create new ones, join others and leave them. The app may ask
+   to be asked each time for some functions, a payment or a vote for example; the page says which.
+   It may also ask to make your copies public, or private again (a profile, so others see your
+   name). Everything
+   is under **More details**, to review or change before you approve. You approve with your
+   passkey, once.
+2. **A contract code the app did not ask about**: the first time it creates or joins such a
+   contract, it opens the approval page, and you approve that and what the app may do with that
+   code, together, with the same defaults. When the app asks you to join a contract, it sends the
+   contract's source: you can read it.
+3. **From then on**, it does what you allowed without asking you: your node signs for you.
+   **For anything else**, a function the app asked to be asked about for example, it opens the
+   approval page again, and you sign that transaction with your passkey.
 4. **On another computer**, the app's first request that needs your node opens the approval page
    (sign in there if that browser does not know you yet). Approving it also connects that browser,
    with the permissions you already gave the app: nothing to choose again.
@@ -224,10 +227,10 @@ In a source, a function signature must mean one function: two contracts may both
 but not with different outputs; the compiler on the node refuses such a source. Name the functions
 apart (for example `memberCount` and `accountCount`) if they differ.
 
-### Who may join, and who may remove
+### Who may join
 
 The root contract can decide the agreement's membership by defining these functions. ibc calls them
-when a join or a removal is ordered:
+when a join is ordered:
 
 ```solidity
 /// Called as the joining agent. Return true to let it join.
@@ -235,9 +238,6 @@ function approve_partner(address partner) external view returns (bool);
 
 /// Called as an agent joining as a guest. Return true to let it in.
 function approve_guest(address guest) external view returns (bool);
-
-/// Called as the member who asks to remove another. Return true to remove it.
-function approve_removal(address member) external view returns (bool);
 ```
 
 Each must take an address and return `bool`; `true` approves, and `false` or a revert refuses. The
@@ -245,11 +245,11 @@ node records at deploy which of them the contract defines.
 
 - **Without `approve_partner`**, every join is approved.
 - **Without `approve_guest`**, no one may join as a guest.
-- **Without `approve_removal`**, members cannot remove each other. Any member can always leave on
-  its own.
+- Any member can always leave, and no one removes another: as no one adds another, no one
+  removes another.
 
 [`testdata/Club.sol`](../testdata/Club.sol) is an example: the owner invites agents with
-`invite(address)`, only invited agents may join, and only the owner may remove others.
+`invite(address)`, and only invited agents may join.
 
 ### Tips
 
@@ -260,7 +260,8 @@ node records at deploy which of them the contract defines.
   Read and Transactions accordingly.
 - **Use `msg.sender` for "me".** A function like `myVote()` or `whoAmI()` lets an agent ask the
   contract about itself.
-- **Decide who may read.** A read's `msg.sender` is whoever signed it, and anyone can sign one. To
+- **Decide who may read.** A read's `msg.sender` is the agent that reads, any partner or guest, each
+  in its own copy (the zero address for a [public](api.md#public-contracts) read). To
   keep something private, check the reader in the `view` function, for example
   `require(isMember[msg.sender], "members only")`. A function without a check is public.
 - **Name your parameters.** Arguments are passed by the names in the ABI, so a parameter called
@@ -271,7 +272,8 @@ node records at deploy which of them the contract defines.
 **Your node compiles.** You always give the Solidity source, its files by path, in the web
 interface, through apps and from the shell. The files import each other by their paths, and are
 all the compiler gets: an import of anything else (a library such as OpenZeppelin included) fails,
-so put the library's files in the source. your node compiles it with the Solidity version this release of ibc pins (0.8.38),
+so put the library's files in the source, under the names your imports use
+(`@openzeppelin/contracts/token/ERC20/ERC20.sol`): any name Solidity takes is accepted. your node compiles it with the Solidity version this release of ibc pins (0.8.38),
 and the deploy transaction carries the source, the compiler's version and settings, and the
 bytecode. A deploy must carry its source: whoever joins the contract reads it, and their node
 compiles it again with the same version and compares. The node uses the `-solc` compiler if it is
@@ -321,14 +323,14 @@ ibc register
 C=$(ibc deploy Counter '{"start": 10}')       # the node compiles contracts/Counter.sol; prints the contract id
 
 ibc write "$C" increment '{"amount": 5}'
-# 15
+# "15"
 ibc write "$C" increment '{"amount": 0}'
 # ibc.sh: execution reverted: amount must be positive    (and exit status 1)
 
 ibc read "$C" count
-# 15
+# "15"
 ibc read "$C" myContribution
-# 5
+# "5"
 ```
 
 Other commands:
@@ -363,12 +365,12 @@ approve something.
 ```js
 import { IbcApp } from '@ouripoupko/ibc';
 
-const app = await IbcApp.open('https://node.example');   // the user's node
+const app = await IbcApp.open('https://node.example', { name: 'Chat' });   // the user's node, and the app's name
 // app.agent is the user's agent id once the user approved the app here; null before.
 
 // On a click (browsers open the node's page only from a click):
 const agent = await app.connect();   // the user signs in (or creates an identity) on their node
-const source = await (await fetch('/Chat.sol')).text();
+const source = { 'Chat.sol': await (await fetch('/Chat.sol')).text() };
 const chat = await app.deploy({ source, constructor: { initialTopic: 'lunch' } });
 // The user approves on their node: the deploy, and what the app may do without asking.
 
@@ -405,22 +407,23 @@ await ibc.register();
 const source = { 'Counter.sol': counterSol };           // the source: its files, by path
 const compiled = await ibc.compile(source);            // the node compiles
 const counter = await ibc.deploy({ name: 'my-counter', ...compiled, constructor: { start: 10 }, source });
-await ibc.write(counter, 'increment', { amount: 5 });  // 15
-await ibc.read(counter, 'count');                      // 15
+await ibc.write(counter, 'increment', { amount: 5 });  // "15"
+await ibc.read(counter, 'count');                      // "15"
 ibc.close();
 ```
 
 [`examples/js/demo.mjs`](../examples/js/demo.mjs) deploys and calls all three examples from
-Node.js, with a WebCrypto key standing in for the passkey. Nothing to install:
+Node.js, with a WebCrypto key standing in for the passkey:
 
 ```sh
-node examples/js/demo.mjs http://localhost:2611
+cd examples/js && npm install       # links ../../js
+node demo.mjs http://localhost:2611
 ```
 
-> **Large numbers in JavaScript.** Results are exact JSON numbers. `JSON.parse` keeps integers
-> exactly only up to 2^53. For values that can grow beyond that, return them as `string` from the
-> contract, or parse the reply with a big-number-aware parser. When you *send* a large integer,
-> pass it as a string: `{"amount": "1000000000000000000000"}`.
+> **Integers are strings.** Results return every integer as a decimal string (`"15"`), whatever its
+> size, because `JSON.parse` keeps numbers exact only up to 2^53. Convert with `Number(x)` or
+> `BigInt(x)`: `"15" + 1` is `"151"`. When you *send* a large integer, pass it as a string too:
+> `{"amount": "1000000000000000000000"}`.
 
 ## The example contracts
 
@@ -436,16 +439,16 @@ node examples/js/demo.mjs http://localhost:2611
 P=$(ibc deploy Poll '{"text": "Lunch?", "choices": ["pizza", "salad", "soup"]}')
 
 ibc write "$P" vote '{"option": 1}'
-# 1
+# "1"
 ibc write "$P" vote '{"option": 2}'
 # ibc.sh: execution reverted: AlreadyVoted(1)
 ibc write "$P" vote '{"option": 7}'
 # ibc.sh: execution reverted: NoSuchOption(7, 3)
 
 ibc read "$P" results
-# ["Lunch?",["pizza","salad","soup"],[0,1,0]]
+# ["Lunch?",["pizza","salad","soup"],["0","1","0"]]
 ibc read "$P" myVote
-# [true,1]
+# [true,"1"]
 ```
 
 A function with several return values answers with a JSON array. Custom errors are reported with
@@ -464,7 +467,7 @@ ibc deploy Poll '{"text": "Lunch?", "choices": ["pizza"]}'
 B=$(ibc deploy Board)
 
 ibc write "$B" post '{"text": "hello ibc"}'
-# 0
+# "0"
 ibc read "$B" getPost '{"id": 0}'
 # {"author":"0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851","text":"hello ibc","time":1793900673}
 ibc read "$B" whoAmI
@@ -492,7 +495,7 @@ name, or by its signature (`pay(address,uint256)`) if the source has several fun
 
 | Solidity type | Send | Receive |
 |---|---|---|
-| `uint256`, `int64`, … | `5`, or a string: `"5"`, `"0x05"` | `5` |
+| `uint256`, `int64`, … | `5`, or a string: `"5"`, `"0x05"` | `"5"` |
 | `bool` | `true` | `true` |
 | `string` | `"hello"` | `"hello"` |
 | `address` | `"0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851"` | the same, checksummed |
@@ -518,11 +521,11 @@ export IBC_URL=http://node2:2611 IBC_KEY=~/.ibc/bob.key
 ibc join "$C" http://node1:2611 0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851 examples/contracts/Counter.sol
 # joined 0x67bb… (its source compiles to its code)
 ibc write "$C" increment '{"amount": 7}'
-# 22
+# "22"
 
 # alice sees bob's write
 ibc read "$C" count
-# 22
+# "22"
 ```
 
 What happens:
@@ -548,7 +551,6 @@ processed right after. To leave:
 
 ```sh
 ibc leave "$C"                    # bob leaves
-ibc leave "$C" 0x…                # ask to remove another member (needs approve_removal)
 ```
 
 Keep in mind:
@@ -575,9 +577,9 @@ C=$(ibc deploy Chat '{"initialTopic": "lunch"}')
 ibc guest "$C" http://node1:2611 0x86D637BcBc56F0Dba2b0B5398B4446b5e5330851 examples/contracts/Chat.sol
 # joined 0x7bf7… (its source compiles to its code)
 ibc write "$C" post '{"text": "hi from bob"}'
-# 0
+# "0"
 ibc read "$C" count                # read on alice's node, as bob
-# 1
+# "1"
 ibc contracts                      # Chat is listed with "role": "guest"
 ibc leave "$C"                     # always approved; bob's node forgets Chat
 # true
@@ -660,14 +662,17 @@ ARGS=$(jq -c '{abi: (.abi[] | select(.type == "constructor")), values: {start: 1
 BODY=$(jq -cn --arg node $IBC --arg nodeKey $NODE_KEY --arg args "$ARGS" --argjson src "$SRC" --argjson c "$COMPILED" \
   '{name: "my-counter", contract: $c.contract, code: $c.code, args: $args, abis: $c.abis, membership: $c.membership,
     node: $node, nodeKey: $nodeKey, source: $src, compiler: $c.compiler}')
-CONTRACT=$(./ibc sign tx -key $KEY -kind deploy -body "$BODY" |
+# Every transaction carries the pointers and the source hash the node gives (get_frontier).
+frontier() { curl -s -G "$IBC/ibc/app/$ME${1:+/$1}" --data-urlencode action=get_frontier \
+  --data-urlencode "auth=$(./ibc sign query -key $KEY -action get_frontier -contract "$1")"; }
+CONTRACT=$(./ibc sign tx -key $KEY -kind deploy -body "$BODY" -frontier "$(frontier)" |
   curl -s -X PUT "$IBC/ibc/app/$ME?action=deploy_contract" -H 'Content-Type: application/json' -d @- | jq -r .)
 
 # Write: a call transaction, its calldata encoded by the node. The reply is its id; the result
 # appears on the event stream.
 DATA=$(jq -c '{abi: (.abi[] | select(.name == "increment")), values: {amount: 5}}' <<<"$COMPILED" |
   curl -s -X POST "$IBC/ibc/app?action=encode" -H 'Content-Type: application/json' -d @- | jq -r .data)
-./ibc sign tx -key $KEY -kind call -contract $CONTRACT -body "{\"data\": \"$DATA\"}" |
+./ibc sign tx -key $KEY -kind call -contract $CONTRACT -body "{\"data\": \"$DATA\"}" -frontier "$(frontier $CONTRACT)" |
   curl -s -X POST "$IBC/ibc/app/$ME/$CONTRACT?action=contract_write" -H 'Content-Type: application/json' -d @-
 
 # Read: a signed query, by function name; the node encodes and decodes. The reply is the result.
@@ -680,7 +685,7 @@ On the stream, each result is one line:
 ```
 data: {"request":"0x5d2c…","contract":null,"action":"register_agent","reply":true,"agent":"0x86D6…"}
 data: {"request":"0x67bb…","contract":"0x67bb…","action":"deploy_contract","reply":true,"state_root":"0x…","agent":"0x86D6…"}
-data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":15,"selector":"0x7cf5dab0","state_root":"0x…","agent":"0x86D6…"}
+data: {"request":"0x9a00…","contract":"0x67bb…","action":"contract_write","reply":"15","selector":"0x7cf5dab0","state_root":"0x…","agent":"0x86D6…"}
 ```
 
 Match `request` with the id you got when you sent the request. Empty `data:` lines are
@@ -705,7 +710,7 @@ keep-alives.
 | `{"message": "no host answered: …"}` | You are a guest, and none of the contract's hosts' nodes answered |
 | `{"message": "agent 0x… has no public contract 0x…"}` | A public read of a copy its agent has not made public (or a wrong agent or contract id) |
 | `{"message": "too many public reads: slow down"}` | Public reads are limited per client address (HTTP 429) |
-| `{"message": "0x… is not a guest of this contract"}` | You were a guest and were removed: leave the contract on your node |
+| `{"message": "0x… is not a guest of this contract"}` | You are no longer a guest of this contract (you left it from another client): leave it on your node too |
 | `{"message": "this call needs a signed query"}` | Reads, `get_contract(s)` and the event stream are signed: see the [API reference](api.md#queries) |
 | `{"message": "query expired, or its time is wrong: check the clock"}` | Sign the query just before you send it; the node accepts it for 60 seconds |
 | `{"message": "query already used"}` | Every query is accepted once: sign a new one for each call |

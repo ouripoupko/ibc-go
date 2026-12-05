@@ -73,13 +73,17 @@ async function watch(page, width = 1100) {
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) console.log('CONSOLE', m.text()); });
   await page.exposeFunction('__box', (t) => { boxes.push(t); });
-  await page.evaluateOnNewDocument(() => {
+  const observe = () => {
+    if (window.__watching) return;
+    window.__watching = true;
     new MutationObserver((records) => {
       for (const r of records) {
         if (r.target.matches?.('dialog.signing') && r.target.open) window.__box(r.target.querySelector('h2')?.textContent ?? '');
       }
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
-  });
+  };
+  await page.evaluateOnNewDocument(observe);
+  await page.evaluate(observe); // a page already open (an approval window)
 }
 
 const text = (page, sel) => page.$eval(sel, (n) => n.textContent);
@@ -154,18 +158,29 @@ async function appClick(appPage, button, { approve = null } = {}) {
       // Keep a passkey made in the popup on the app's page, as the user's phone would.
       if (approve.create) await syncPasskey(popup, appPage);
     }
+    // A trust page compiles its sources after it shows: wait until it is ready.
+    await popup.waitForSelector('#approve:not([disabled])', { timeout: 90000 });
     approve.seen = {
       title: await text(popup, '#title'), what: await text(popup, '#what'),
-      permissions: await popup.$eval('#permissions', (p) => !p.classList.contains('hidden')),
+      permissions: await popup.$eval('#more', (p) => !p.classList.contains('hidden')),
+      summary: await text(popup, '#summary'),
+      count: await popup.$eval('.count', (c) => c.textContent).catch(() => ''),
+      options: await popup.$$eval('#sources > .option', (os) => os.map((o) => o.textContent.trim())),
+      includes: await popup.$$eval('#sources details.source > summary input', (bs) => bs.filter((b) => b.checked).length),
       public: await popup.$eval('#public-box', (b) => !b.classList.contains('hidden') && b.querySelector('#public').checked),
     };
     // check: exactly the functions to allow (every one starts ticked).
     if (approve.check) {
-      await popup.$$eval('#perm-writes input[value]', (bs, want) => bs.forEach((b) => {
+      await popup.$$eval('#sources input[value]', (bs, want) => bs.forEach((b) => {
         if (b.checked !== want.includes(b.value)) b.click();
       }), approve.check);
     }
-    if (SHOTS && approve.shot) await popup.screenshot({ path: `${SHOTS}${approve.shot}.png`, fullPage: true });
+    if (SHOTS && approve.shot) {
+      await popup.screenshot({ path: `${SHOTS}${approve.shot}.png`, fullPage: true });
+      await popup.$$eval('details', (ds) => ds.forEach((d) => { d.open = true; }));
+      await popup.screenshot({ path: `${SHOTS}${approve.shot}-details.png`, fullPage: true });
+      await popup.$$eval('details', (ds) => ds.forEach((d) => { d.open = false; }));
+    }
     await popup.click('#approve');
   }
   await appPage.waitForFunction((n) => document.querySelector('#out').textContent.split('\n').length > n, { timeout: 90000 }, before);
@@ -219,7 +234,7 @@ try {
   await pa.click('#public-toggle');
   await waitText(pa, '#public-state', /Anyone may read/);
   check('made public, one approval', /^Sign request: make public/.test(since(n).join()), since(n).join(' | '));
-  check('anyone reads count -> 15', await anyone(alice.agent, counter, 'count') === 15);
+  check('anyone reads count -> 15', await anyone(alice.agent, counter, 'count') === '15');
   await pa.click('#public-toggle');
   await waitText(pa, '#public-state', /Only you/);
   check('private again', /no public contract/.test((await anyone(alice.agent, counter, 'count')).message ?? ''));
@@ -271,20 +286,22 @@ try {
     `${line} · ${a.seen.title}`);
   n = boxes.length;
   line = await appClick(pApp, 'post');
-  check('the app posts silently: no popup, no passkey', line === 'post 0' && since(n).length === 0, `${line} ${since(n)}`);
+  check('the app posts silently: no popup, no passkey', line === 'post "0"' && since(n).length === 0, `${line} ${since(n)}`);
   line = await appClick(pApp, 'topic');
   check('the app reads silently', line === 'topic "lunch"', line);
   a = { ...approveAs };
   line = await appClick(pApp, 'setTopic', { approve: a });
-  check('setTopic asks the user on the node', line === 'setTopic null' && /wants to: setTopic/.test(a.seen.title), `${line} · ${a.seen.title}`);
+  check('setTopic asks the user on the node', line === 'setTopic null' && /^setTopic/.test(a.seen.title), `${line} · ${a.seen.title}`);
   line = await appClick(pApp, 'topic');
   check('topic -> dinner', line === 'topic "dinner"', line);
-  a = { ...approveAs };
-  line = await appClick(pApp, 'deploy', { approve: a });
-  check('the same code again: approve the deploy, no permissions to choose', /^deploy "0x/.test(line) && !a.seen.permissions, line);
+  n = boxes.length;
+  line = await appClick(pApp, 'deploy');
+  check('the same code again: deployed silently, no popup, no passkey', /^deploy "0x/.test(line) && since(n).length === 0,
+    `${line} ${since(n)}`);
   const chat = JSON.parse(line.slice('deploy '.length));
 
-  // The app proposes a public chat: the box is ticked on the node, and anyone reads the topic.
+  // The app proposes a public chat, which Alice's permissions do not allow: the node asks her, with
+  // the box ticked, and anyone reads the topic.
   a = { ...approveAs };
   line = await appClick(pApp, 'deployPublic', { approve: a });
   check('the app proposes a public chat', /^deployPublic "0x/.test(line) && a.seen.public, `${line} · public ${a.seen.public}`);
@@ -302,10 +319,10 @@ try {
   a = { ...approveAs };
   line = await appClick(pApp2, 'post', { approve: a });
   check('another computer: its first post connects it, no permissions to choose',
-    line === 'post 0' && a.signedIn && !a.seen.permissions && /new browser/.test(a.seen.what), `${line} · ${a.seen.what}`);
+    line === 'post "0"' && a.signedIn && !a.seen.permissions && /new browser/.test(a.seen.what), `${line} · ${a.seen.what}`);
   n = boxes.length;
   line = await appClick(pApp2, 'post');
-  check('then it posts silently', line === 'post 1' && since(n).length === 0, `${line} ${since(n)}`);
+  check('then it posts silently', line === 'post "1"' && since(n).length === 0, `${line} ${since(n)}`);
 
   // Bob joins that chat as a guest, from node B: his node keeps no copy, and sends his
   // transactions and reads to Alice's node.
@@ -348,7 +365,7 @@ try {
   n = boxes.length;
   await pa.click(perm('post(string)'));
   await savePerm();
-  check('unticked post, one approval', since(n).join() === 'Sign request: allow localhost:2799', since(n).join(' | '));
+  check('unticked post, one approval', since(n).join() === 'Sign request: trust localhost:2799', since(n).join(' | '));
   let postPopup = newPopup();
   await pApp.bringToFront();
   await pApp.click('#post');
@@ -360,7 +377,7 @@ try {
   await pa.click(perm('post(string)'));
   await savePerm();
   line = await appClick(pApp, 'post');
-  check('ticked again: the app posts silently', /^post \d+$/.test(line), line);
+  check('ticked again: the app posts silently', /^post "\d+"$/.test(line), line);
 
   // Alice disconnects the app on her node: its silent post now needs her again.
   await pa.bringToFront();
@@ -404,7 +421,38 @@ try {
     && a.seen.permissions && /asks you to join/.test(a.seen.title), `${line} · ${a.seen.title}`);
   n = boxes.length;
   line = await appClick(pApp3, 'post');
-  check('carol\'s app posts silently in the joined chat', /^post \d+$/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
+  check('carol\'s app posts silently in the joined chat', /^post "\d+"$/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
+
+  // Dana, new to ibc, trusts the app once: on her node's page she creates her identity (two
+  // passkey requests) and approves the app (one more). Then it deploys a chat and posts without
+  // asking; setTopic, which the app excluded, asks her.
+  const danaBrowser = await browser.createBrowserContext();
+  const pApp4 = await pageFor(danaBrowser);
+  await pApp4.goto(`http://localhost:${APP_PORT}/app.html?node=${encodeURIComponent(A)}`);
+  await pApp4.waitForFunction(() => window.appReady === true);
+  n = boxes.length;
+  a = { create: 'dana', shot: 'approve-trust' };
+  line = await appClick(pApp4, 'trust', { approve: a });
+  check('trust: one approval on the node, after creating the identity', line === 'trust 1' && a.seen.title === 'Do you trust the application Test Chat on http://localhost:2799?'
+    && /modify your personal digital agent/.test(a.seen.what) && a.seen.summary === ''
+    && a.seen.count === 'The app asks your permission for 6 actions over 1 contract.'
+    && a.seen.options.join(',') === 'Create new contracts,Join contracts,Leave contracts' && a.seen.includes === 1
+    && since(n).length === 3, `${line} · ${a.seen.title} · ${a.seen.count} · ${since(n).join(' | ')}`);
+  n = boxes.length;
+  line = await appClick(pApp4, 'deploy');
+  check('the trusted app deploys silently', /^deploy "0x/.test(line) && since(n).length === 0, `${line} ${since(n)}`);
+  line = await appClick(pApp4, 'post');
+  check('and posts silently', line === 'post "0"' && since(n).length === 0, `${line} ${since(n)}`);
+  a = { from: pApp4 };
+  line = await appClick(pApp4, 'setTopic', { approve: a });
+  check('setTopic, excluded by the app, asks the user', line === 'setTopic null' && /setTopic/.test(a.seen.title), `${line} · ${a.seen.title}`);
+  // The app did not ask to make copies public: making this one public asks her.
+  a = { from: pApp4 };
+  line = await appClick(pApp4, 'makePublic', { approve: a });
+  check('making a copy public, not trusted, asks the user', line === 'makePublic true' && a.seen.public, `${line} · public ${a.seen.public}`);
+  n = boxes.length;
+  line = await appClick(pApp4, 'leave');
+  check('the trusted app leaves silently', line === 'leave true' && since(n).length === 0, `${line} ${since(n)}`);
 
   // Alice's node forgets her page's key (as when the node's own site is disconnected, or its
   // data reset). The node's page offers to register again, and so does the approval page.
@@ -485,6 +533,12 @@ try {
 } catch (err) {
   console.log('FAIL', err.message);
   process.exitCode = 1;
+  // What every open page showed, to see where it stopped.
+  for (const [i, page] of (await browser.pages()).entries()) {
+    const shown = await page.evaluate(() => document.body?.innerText ?? '').catch(() => '');
+    console.log(`page ${i} ${page.url()}\n  ${shown.replace(/\s+/g, ' ').slice(0, 400)}`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}fail-${i}.png`, fullPage: true }).catch(() => {});
+  }
 } finally {
   await browser.close();
   app.close();

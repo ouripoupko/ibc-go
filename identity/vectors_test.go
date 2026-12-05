@@ -50,9 +50,12 @@ func TestVectors(t *testing.T) {
 	q := Query{Agent: agent, Action: "contract_read", Target: agent.Hex(), Contract: "0xabc",
 		Body: `{"method":"count","values":{}}`, Time: 1789000000, Nonce: "n2"}
 	grant := Grant{Agent: agent, NodeKey: node, SourceHash: crypto.Keccak256Hash([]byte("code")),
-		Functions: []string{"post(string)", "like(uint256)"}, Nonce: "n3"}
+		Kind: KindCall, Function: "post(string)", Nonce: "n3"}
+	deployGrant := Grant{Agent: agent, NodeKey: node, SourceHash: crypto.Keccak256Hash([]byte("code")),
+		Kind: KindDeploy, Nonce: "n3d"}
 	consent := Consent{Agent: agent, App: "https://app.example", AppKey: PublicKey(p256),
-		SourceHash: crypto.Keccak256Hash([]byte("code")), Read: true, Functions: []string{"post(string)"}, Nonce: "n4"}
+		SourceHash: crypto.Keccak256Hash([]byte("code")), Read: true, Public: true, Deploy: true, Join: true, Leave: true,
+		Functions: []string{"post(string)"}, Nonce: "n4"}
 	everything := Consent{Agent: agent, App: "https://ibc.example.com", AppKey: PublicKey(p256), Read: true,
 		Functions: []string{}, Nonce: "n5"}
 
@@ -74,6 +77,8 @@ func TestVectors(t *testing.T) {
 	add("Query", q, h, err)
 	h, err = grant.Hash()
 	add("Grant", grant, h, err)
+	h, err = deployGrant.Hash()
+	add("Grant", deployGrant, h, err)
 	h, err = consent.Hash()
 	add("Consent", consent, h, err)
 	h, err = everything.Hash()
@@ -84,9 +89,26 @@ func TestVectors(t *testing.T) {
 	publish := Publish{Agent: agent, Contract: "0x67bb", Public: true, Time: 1700000000, Nonce: "n7"}
 	h, err = publish.Hash()
 	add("Publish", publish, h, err)
-	items := []ethcommon.Hash{crypto.Keccak256Hash([]byte("one")), crypto.Keccak256Hash([]byte("two"))}
-	h, err = BatchHash(items)
-	add("Batch", map[string]any{"items": items}, h, err)
+	// Merkle trees of 1 to 5 leaves: the root and each leaf's proof.
+	type treeVector struct {
+		Leaves []ethcommon.Hash   `json:"leaves"`
+		Root   ethcommon.Hash     `json:"root"`
+		Proofs [][]ethcommon.Hash `json:"proofs"`
+	}
+	trees := []treeVector{}
+	for n := 1; n <= 5; n++ {
+		leaves := make([]ethcommon.Hash, n)
+		for i := range leaves {
+			leaves[i] = crypto.Keccak256Hash([]byte{byte(i)})
+		}
+		root, proofs := MerkleTree(leaves)
+		for i := range proofs {
+			if proofs[i] == nil {
+				proofs[i] = []ethcommon.Hash{}
+			}
+		}
+		trees = append(trees, treeVector{Leaves: leaves, Root: root, Proofs: proofs})
+	}
 
 	keys := []keyVector{}
 	for _, k := range []*ecdsa.PrivateKey{secp, p256} {
@@ -105,11 +127,14 @@ func TestVectors(t *testing.T) {
 	for _, files := range []Sources{
 		{"Counter.sol": "contract Counter {}\n"},
 		{"Main.sol": "import \"./lib/Util.sol\";\ncontract Main {}\n", "lib/Util.sol": "library Util {}\n", "z/Last.sol": "// ünïcode content\n"},
+		// Names as Solidity takes them. U+FF21 sorts before U+1F600 by UTF-8
+		// bytes, but after it by UTF-16 code units (JavaScript's default).
+		{"@openzeppelin/contracts/A.sol": "a", "my file.sol": "b", "\uFF21.sol": "c", "\U0001F600.sol": "d"},
 	} {
 		sources = append(sources, sourceVector{Files: files, Hash: SourceHash(files).Hex()})
 	}
 
-	got, _ := json.MarshalIndent(map[string]any{"messages": vectors, "keys": keys, "sources": sources}, "", "  ")
+	got, _ := json.MarshalIndent(map[string]any{"messages": vectors, "keys": keys, "sources": sources, "trees": trees}, "", "  ")
 	got = append(got, '\n')
 	const path = "testdata/vectors.json"
 	if *update {

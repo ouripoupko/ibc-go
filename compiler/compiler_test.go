@@ -94,6 +94,39 @@ func TestCompileImport(t *testing.T) {
 	}
 }
 
+// Names as Solidity takes them: an npm-style scoped import, a space, a
+// relative import inside the scope, and a non-ASCII name (solc takes any
+// name; only an import's string literal must be ASCII, solc's own rule).
+func TestCompileAnyNames(t *testing.T) {
+	s := testCompiler(t)
+	src := identity.Sources{
+		"@scope/lib/Math.sol": `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+import "./Base two.sol";
+library Math { function twice(uint256 n) internal pure returns (uint256) { return Base.one() * n * 2; } }
+`,
+		"@scope/lib/Base two.sol": `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+library Base { function one() internal pure returns (uint256) { return 1; } }
+`,
+		"my app/Maïn.sol": `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+import "@scope/lib/Math.sol";
+contract Main { function f(uint256 n) external pure returns (uint256) { return Math.twice(n); } }
+`,
+	}
+	if err := src.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Compile(context.Background(), src, "Main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Contract != "my app/Maïn.sol:Main" || r.SourceHash != identity.SourceHash(src).Hex() {
+		t.Fatalf("compile = %+v", r)
+	}
+}
+
 // Inheritance across files; and two files with contracts of the same name.
 var withInheritance = identity.Sources{
 	"base/Owned.sol": `// SPDX-License-Identifier: MIT
@@ -234,7 +267,8 @@ contract Club {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Membership, []string{"approve_partner", "approve_removal"}) {
+	// approve_removal is no membership function (no one removes another): not listed.
+	if !slices.Equal(r.Membership, []string{"approve_partner"}) {
 		t.Fatalf("membership = %v", r.Membership)
 	}
 	info, _ := json.Marshal(r.Compiler)
@@ -243,7 +277,7 @@ contract Club {
 	}
 	lies := map[string]func(*Claim){
 		"another contract": func(c *Claim) { c.Contract = "Club.sol:Other" },
-		"fewer membership": func(c *Claim) { c.Membership = []string{"approve_partner"} },
+		"fewer membership": func(c *Claim) { c.Membership = nil },
 		"more membership":  func(c *Claim) { c.Membership = append(c.Membership, "approve_guest") },
 		"another ABI":      func(c *Claim) { c.ABIs = map[string]json.RawMessage{"Club.sol:Club": json.RawMessage("[]")} },
 		"an ABI too many": func(c *Claim) {

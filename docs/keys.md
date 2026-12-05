@@ -13,6 +13,7 @@ How an agent is identified, who signs what, and how apps act for a user. The API
 - [8. The approval page](#8-the-approval-page)
 - [9. Keys on the command line](#9-keys-on-the-command-line)
 - [10. What to know](#10-what-to-know)
+- [11. The DAG of transactions](#11-the-dag-of-transactions)
 
 ## 1. Two keys
 
@@ -21,7 +22,7 @@ An agent has two keys:
 | Key | Where | Signs |
 |---|---|---|
 | **Root key** | The user's device: a passkey, made on the node's web page (or a key file, from the command line) | Everything the user approves: the registration, deploys, joins, leaves, every transaction the user approves, the user's permissions for apps, and which of the user's contracts are public |
-| **Node key** | The user's node (one key per node, shared by the agents it serves) | Consensus blocks; and calls the user lets apps make silently, under the user's **grant** |
+| **Node key** | The user's node (one key per node, shared by the agents it serves) | Consensus blocks; and the calls, deploys, joins and leaves the user lets apps make silently, under the user's **grants** |
 
 The node never holds the root key. The root key is the agent's identity: its address is the agent id
 and `msg.sender` in contracts.
@@ -36,28 +37,43 @@ Ethereum's formula, applied to P-256 keys (passkeys) and secp256k1 keys (key fil
 A transaction reaches partners in one of two forms, and they accept nothing else:
 
 - **Signed by the root key.** Any kind of transaction. The signature proves the user approved it.
-- **Signed by the agent's node, under a grant.** Only calls, and only to functions the grant names.
-  The grant is signed by the agent's root key and names:
+- **Signed by the agent's node, under a grant.** Each grant lets the node sign one thing, for
+  contracts of one source: calls to one function, deploys, joins, or leaves. The grant is signed by the
+  agent's root key and names:
 
   | Field | Meaning |
   |---|---|
   | `agent` | The agent |
   | `nodeKey` | The node that may sign |
   | `sourceHash` | The contracts it is for: the hash of their Solidity source, all its files ([source hash](api.md#transactions)) |
-  | `functions` | The functions the node may call silently, by signature: `post(string)` |
+  | `kind` | `call`, `deploy`, `join` or `leave` |
+  | `function` | For a call: the function, by signature: `post(string)` |
+  | `nonce` | Random, so two grants of the same permission are different |
 
-  Every partner checks the grant's signature (`identity.Verify`), that the node signed, that the
-  call's calldata starts with the selector of a listed function, and, in execution, that the contract's source is the grant's and that the node
-  is still the agent's node in this contract. A grant therefore stops working when the agent moves to
-  another node.
+  Every partner checks the grant's signature (`identity.Verify`), that the node signed, and that the
+  transaction is what the grant allows: a call whose calldata starts with the function's selector; a
+  deploy of the grant's source, naming the grant's node; a join that names the grant's source and
+  node; a leave. In execution, a call's or a leave's contract must be of the grant's source, and the
+  node still the agent's node in this contract, so a grant stops working when the agent moves to
+  another node. A join of another source than the contract's is refused, as any join is. A leave
+  is the agent's own: no one removes another.
+
+  The root usually signs many grants at once, with one signature over a Merkle tree of them
+  ([section 6](#6-the-signature-envelope)). A partner receives only the grant for the transaction in
+  front of it, and the hashes on its path: nothing of the user's other grants.
+
+Partners also check every transaction's place in the
+[DAG of transactions](#11-the-dag-of-transactions): its source hash is the contract's, and its
+pointers fit the contract.
 
 Execution also checks that the agent is a partner or a [guest](consensus.md#11-guests) of the
 contract. A guest's node is recorded when the guest joins, so a guest's grant works the same way:
 its node signs, and the hosts' nodes only pass the transaction on.
 
-Partners cannot tell whether the user watched each silent call; they can tell that the user allowed
-these functions, for this source, to this node. A node, even a corrupt one, can sign nothing else in
-the user's name.
+Partners cannot tell whether the user watched each silent transaction; they can tell that the user
+allowed this function (or deploys, joins, or leaves), for this source, to this node. A node, even a corrupt
+one, can sign nothing else in the user's name. Apps never sign anything partners accept: they only
+ask the user's node, which the user trusts with everything they have.
 
 ## 4. Apps, permissions and grants
 
@@ -76,25 +92,34 @@ An app on any site acts for the user through the user's node, never with the use
   the app on another computer, its first request that needs the node connects that browser: the
   root signs a `Device` message ("connect wishes.example.com") in the same approval,
   and the app's permissions apply to it. Nothing to choose again.
-- **Permissions, per contract source.** The first time an app uses a contract source, the user
-  decides, on the node's page:
-  - **read without asking:** yes by default;
-  - **functions the node may call without asking:** all of them by default; the user may untick any
-    (the page also has an "All functions" box). When the app has permissions for the source already,
-    the page starts from them.
-
-  The root key signs this choice (a **consent**, kept by the node) and, if functions are ticked, the
-  **grant** partners need. Both name the contract's **source hash**, the keccak256 of its Solidity
-  source: the user grants for what they read. The node keeps both, per app and per source, so
-  further contracts of the same source need no new permissions. Joining works the same: the app
-  sends the contract's source with the join, and the user chooses in the same approval as the join.
-  The user can change an app's permissions later on a contract's page on the node (a new consent,
-  and a new grant if functions are ticked).
+- **Trusting an app, once.** An app lists the contract sources it uses (`trust`), and the user
+  approves it on the node's page with one click and one passkey prompt. For each source, by
+  default, the app may, without asking: read; call every function; deploy the source; join its
+  contracts and leave them. The app may ask for
+  **exceptions**: functions the node should ask the user about each time, such as payments or votes.
+  It may also ask to make the user's copies **public**, or private again (a profile must be public,
+  so others see the user's name); off unless it asks. The page shows this in a few lines, with every
+  detail under "More details" for the user who wants to review or change it.
+- **Permissions, per contract source.** What the user approves for a source is a **consent**, kept
+  by the node: read, public, deploy, join, leave, and the functions to call. The root key signs it
+  with the **grants** partners need: one per function, one each for deploys, joins and leaves
+  (making a copy public stays on the node, so it needs none); all, for every source,
+  with one signature. All name the contract's **source hash**, the keccak256 of its Solidity source:
+  the user grants for what they could read. The node keeps them, per app and per source.
+- **A source the app did not list.** Its first deploy or join, or `permit` for an existing contract,
+  opens the approval page, which asks for that action and the app's permissions for the source in
+  one approval, with the same defaults. The user can change an app's permissions later on a
+  contract's page on the node (a new consent, with its grants).
 - **Silent reads:** the app signs its request with its key; the node answers if allowed.
-- **Silent calls:** the app asks the node; if allowed, the node signs the call with its own key, under
-  the grant, and sends it to consensus.
-- **Everything else** (other functions, reads when not allowed, deploys, joins): the app sends the
-  user to the node's [approval page](#8-the-approval-page), where the root key signs.
+- **Silent calls, deploys, joins and leaves:** the app asks the node; if allowed, the node signs
+  the transaction with its own key, under the grant for it, and sends it to consensus. To deploy,
+  the app sends the source and the node compiles it. To join, the app names only the hash of the
+  source it expects; the members refuse the join if the contract is of another source.
+- **Silent public and private:** if allowed, the node makes the user's copy public, or private
+  again, at the app's request.
+- **Everything else** (excluded functions, reads when not allowed, sources not trusted, moving to
+  another node, disconnecting an app): the app sends the user to the node's
+  [approval page](#8-the-approval-page), where the root key signs.
 - **Disconnecting** an app (on the node's page, with the root key) makes the node forget all its
   browsers and permissions at once.
 
@@ -108,7 +133,8 @@ then the node answers unsigned reads of that copy ([`public_read`](api.md#public
 read acts for no one: only `view` and `pure` functions run, with `msg.sender` the zero address, so
 the contract decides what an unknown reader sees, and can refuse with
 `require(msg.sender != address(0))`. It is off unless the user turns it on: at a deploy or a join
-(an app may propose it, ticking the box on the approval page), or on the contract's page. Each
+(an app may propose it, ticking the box on the approval page), or on the contract's page; or an app
+the user lets do it turns it on, without asking. Each
 partner decides for their own copy; one partner can publish what all partners share, as any partner
 could already show it.
 
@@ -145,12 +171,15 @@ Every message is signed as its [EIP-712](https://eips.ethereum.org/EIPS/eip-712)
 | `key` | The signing public key, uncompressed (optional for secp256k1) |
 | `sig` | The signature |
 | `authenticatorData`, `clientDataJSON` | WebAuthn only |
-| `certificate` | A node's grant: `{grant, signature}`, the root's signature. Only for node-signed calls |
-| `batch` | For one signature over several messages: their digests |
+| `certificate` | A node's grant: `{grant, signature}`, the root's signature. Only for node-signed transactions |
+| `proof` | For one signature over several messages: this message's Merkle proof |
 
-**Batch.** One root signature can cover several messages: it signs the EIP-712 digest of
-`Batch { bytes32[] items }`, and each message's envelope carries the list. The approval page uses it
-so that one approval covers, for example, an app's permissions, its grant, and the deploy.
+**One signature, many messages.** One root signature can cover several messages: it signs the root
+of a Merkle tree whose leaves are their EIP-712 digests, and each message's envelope carries its
+proof, the hashes on its path ([format](api.md#the-envelope)). The approval page uses it so that
+one approval covers, for example, an app's consents and all their grants, and the deploy. Each
+message can then be shown alone: a partner checking a grant gets that grant and its proof, nothing
+else. A message signed alone has no proof: the key signed its digest.
 
 Inside consensus, no check uses a clock: every partner reaches the same answer from the block alone.
 
@@ -175,21 +204,25 @@ Passkeys need a secure page: `https`, or `http://localhost`. They do not work at
 An app opens `/approve.html` on the user's node in a new window (on a click), and exchanges messages
 with it:
 
-1. The page sends `{type: "ibc-ready", apiVersion: 1}`.
-2. The app sends a request with the API version it speaks (`apiVersion`, which must match) and its
-   key (`appKey`):
+1. The page sends `{type: "ibc-ready", apiVersion: 2}`.
+2. The app sends a request with the API version it speaks (`apiVersion`, which must match), its
+   key (`appKey`), and optionally its name (`appName`, at most 64 characters). The page shows the
+   name next to the app's site: the app claims the name, the browser vouches for the site.
 
    | `type` | Fields | The user approves |
    |---|---|---|
    | `connect` | none | Connecting the app: it learns the agent id, with no permissions |
-   | `deploy` | `source` (files by path), `contract` (`Name` or `path:Name`, optional), `name`, `constructor`, `protocol`, `public` | The deploy, compiled by the node; and the app's permissions for this source, the first time |
-   | `permit` | `contract`, `public` | The app's permissions for an existing contract's source |
+   | `trust` | `sources`: a list of `{source, contract, public, exclude}` | Trusting the app with these sources: for each, its permissions, with the defaults above; `exclude` lists functions (by name or signature) to ask about each time. The user may leave a source out; creating, joining and leaving are chosen once for all the sources included. One approval |
+   | `deploy` | `source` (files by path), `contract` (`Name` or `path:Name`, optional), `name`, `constructor`, `protocol`, `public`, `exclude` | The deploy, compiled by the node; and the app's permissions for this source, the first time |
+   | `permit` | `contract`, `public`, `exclude` | The app's permissions for an existing contract's source |
    | `call` | `contract`, `method` (a function of the source, by name or signature), `values`, `at` (optional: the contract's address in the agreement; default the root contract) | A transaction, signed by the root: the page shows the function and its values, encodes the call, and signs the calldata |
+   | `leave` | `contract` | Leaving the contract, signed by the root |
    | `read` | `contract`, `method`, `values`, `at` | A read, signed by the root |
-   | `join` | `contract`, `source` (files by path), `contractName` (optional, as for a deploy), `memberNode`, `memberAgent`, `guest`, `public` | Joining a contract, of the source shown; and the app's permissions for this source, the first time. The page answers `{request}` (the join's id) once the join is sent, and closes: the outcome reaches the app as a `join_contract` event for that id |
+   | `join` | `contract`, `source` (files by path), `contractName` (optional, as for a deploy), `memberNode`, `memberAgent`, `guest`, `public`, `exclude` | Joining a contract, of the source shown; and the app's permissions for this source, the first time. The page answers `{request, sourceHash}` (the join's id, and its source hash) once the join is sent, and closes: the outcome reaches the app as a `join_contract` event for that id |
 
    `public` (optional, `true` or `false`) is what the app proposes for "Anyone may read this
-   contract": the box on the page starts ticked or not, and the user decides. Without it, the box
+   contract": the box on the page starts ticked or not, and the user decides. In the app's
+   permissions for the source (and in a trust), it proposes letting the app change that later. Without it, the box
    starts off for a deploy or a join, and as it is for a permit. The root signs the `Publish` in the
    same approval. A guest has no copy, so a guest's join shows no box.
 
@@ -199,17 +232,39 @@ with it:
 If this browser has no identity on the node, the page first offers to sign in with the passkey, or
 to create an identity (a passkey, and the registration: two approvals). If the browser has an identity the node no longer
 knows (its data was reset, or the node's own site was disconnected), the page offers to register
-again (one approval), and then shows the request. The node's main page does the same. The page shows the app's
-site (its origin, which the browser vouches for), what it asks, and the code behind a link. If the request comes from a new browser of an app the user approved before, the
-approval also connects that browser (a `Device` message in the same signature). `IbcApp`, in the client package [`@ouripoupko/ibc`](../js), does all of this for an app: it tries silently first, and
-opens the page when the node says the user must approve.
+again (one approval), and then shows the request. The node's main page does the same.
+
+**The page's design: one decision, the details folded away.** The page shows the app's site (its
+origin, which the browser vouches for) and the request as a question, in large type ("Do you trust
+the application Wishes on https://wishes.example.com?"), with a line saying what it means ("The app
+asks for your permission to modify your personal digital agent on your behalf"), and two large
+buttons: approve (or **Trust**) and **Not now**. For a trust, under the question, only a count:
+"The app asks your permission for 6 actions over 1 contract" (each permission is an action: create,
+join and leave, once for all; reading, each function and public, in each included contract), kept
+up to date as the user changes the details. Everything else is under **More details**, contract
+names included:
+first what the app may do with every contract the user lets it use (create new ones, join them,
+leave them), then for each source a folded block, with a checkbox to include it or leave it out,
+whose title sums up the choices, and inside, reading the user's copies, writing (every function,
+which the node signs), making the copies public, and the code behind a link. A source left out
+gets no consent: the app can neither create nor join its contracts silently. Leaving every source
+out makes everything manual: the approval only connects the app, as `connect` does, and it asks
+the user each time. The node still signs
+each source's creates, joins and leaves under its own consent: the global choices are copied into
+each included source's consent, so that a grant never covers a source the user did not see. Most people approve without opening it; the
+few who check can review and change everything, and warn others. It is built for a phone first.
+If the request comes from a new browser of an app the user approved before, the approval also
+connects that browser (a `Device` message in the same signature). `IbcApp`, in the client package
+[`@ouripoupko/ibc`](../js), does all of this for an app: it tries silently first, and opens the page
+when the node says the user must approve.
 
 ## 9. Keys on the command line
 
 ```sh
 ibc key new alice.key                                 # a root key (secp256k1); prints the agent id
 ibc sign registration -key alice.key -node URL -node-key 0x57E3…
-ibc sign tx -key alice.key -kind call -contract ID -body '{"data": "0xd09de08a"}'   # calldata: increment()
+ibc sign tx -key alice.key -kind call -contract ID -body '{"data": "0xd09de08a"}' \
+  -frontier "$FRONTIER"                                # calldata: increment(); FRONTIER: get_frontier's reply
 ibc sign query -key alice.key -action get_contracts
 ibc sign publish -key alice.key -contract ID -public=true   # let anyone read your copy (set_public)
 ```
@@ -222,8 +277,61 @@ The root key file signs everything; `ibc.sh` uses it.
   the new address. A native app for the root key will lift this.
 - **Losing every device that holds the root** loses the identity; recovery through trusted friends is
   future work.
-- **The node is trusted with the silent calls you allow,** and only those: partners refuse anything
-  else it signs.
+- **The node is trusted with the silent transactions you allow,** and only those: partners refuse
+  anything else it signs. Apps are not trusted: they only ask your node.
 - **Revoking a grant on other nodes** is not needed: only your node can use it, and your node forgets
   it when you disconnect the app. A grant ends for everyone when you move to another node.
 - **The node's operator** can read everything stored on the node.
+
+## 11. The DAG of transactions
+
+An agent's history is its transactions, in all its contracts. Every transaction links back into it,
+so that the agent has one history it can prove (the personal ledger of the ssDA paper):
+
+- **Agent pointers:** the ids of the agent's finalized transactions, in any contract, that none of
+  its finalized transactions points to yet: the agent's *frontier*.
+- **Contract pointers:** the ids of the contract's finalized transactions that no finalized
+  transaction points to yet: the contract's frontier.
+
+A transaction points to every transaction of its frontiers, so the DAG has no branch left out: when
+transactions were signed at the same time, the next one points to all of them. The pointers name
+only finalized transactions, so a transaction never waits for another, and never points to one that
+may not happen. They may be stale: a transaction signed before the newest ones were finalized points
+to older ones, and that is valid.
+
+A transaction's id is also **layered**, so that the agent can later show it down to one layer and
+keep the rest hidden:
+
+| Layer | Holds | Shows |
+|---|---|---|
+| Transaction (outer) | agent, kind, nonce, pointers, and the hash of the contract layer | that the agent acted, when in its history, and what kind of act |
+| Contract | a salt, the contract's source hash (its type), the contract id, and the hash of the method layer | in which contract, of which type |
+| Method | a salt, the selector of a call's function, and the hash of the data layer | which function |
+| Data | a salt, and the body | the arguments |
+
+Each layer is an EIP-712 struct inside the one above, which holds only its hash. The salts keep a
+hidden layer from being guessed: there are few function selectors and few contract types. The
+agent's signature covers the outer layer, and so every layer under it.
+
+**Who fills it in.** The agent's node keeps both frontiers, and gives them to whoever signs
+([`get_frontier`](api.md#get_frontier)); it fills them in itself in what it signs under a grant.
+The node takes the agent's frontier from the transactions consensus finalizes. For a contract the
+agent is a guest of, it takes them when a host reports them.
+
+**What is checked.** The node checks, before ordering a transaction, what its layers repeat of its
+body: a call's selector, and a deploy's or a join's source hash. Partners check the rest against the
+contract, the same way, from the ordered transactions alone: the source hash is the contract's; every
+contract pointer is a transaction of the contract; no agent pointer is another agent's transaction of
+the contract. A pointer into another contract cannot be checked here. A transaction that fails is
+recorded and changes nothing, and a membership change that fails is refused.
+
+**What it does not do yet.** No tool shows a history to someone else, or checks what is shown:
+the format is laid down first, so that histories have it from the start. Also:
+
+- An agent's node is trusted with its frontier. A corrupt node can leave out a transaction from the
+  agent's pointers; it is caught only when someone compares two of the agent's histories.
+- A joining agent and a guest have no copy of the contract, so their transactions there have no
+  contract pointers.
+- The agent's frontier is on its node. An agent that moves to another node starts there with an
+  empty frontier.
+
