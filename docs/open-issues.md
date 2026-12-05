@@ -39,7 +39,7 @@ remove it when it is done or dropped.
 - **A lost welcome.** A welcome is sent once. If the joining node is down then, a guest must join
   again, and a partner is stuck for good: it is a member, so it cannot join again, and its node does
   not know the contract, so it cannot leave. A contract of two members stops.
-  `TestJoinSurvivesLostWelcome` (examples) reproduces it and fails until it is fixed. One idea: the
+  `TestJoinSurvivesLostWelcome` (examples) reproduces it; it is skipped until this is fixed (remove the `t.Skip`). One idea: the
   joining node asks the member it joined through to welcome it again, until it has joined.
 - **A contract's own identity.** The root contract is created by its creator at nonce 0 in an empty
   world, so two contracts of one creator have the same `address(this)`, and a contract cannot learn
