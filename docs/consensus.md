@@ -371,6 +371,9 @@ The hosts cannot forge the guest's transactions, since every partner checks thei
   partners check that the grant's node is the guest's node in this contract.
 - **Reads.** The guest's node sends the read to a host, signed by its node key. The host runs it on
   its copy, as the guest, and answers. Only `view` and `pure` functions, as for partners.
+- **Logs.** The same for `get_logs`: the guest's node sends the query (where to start, how many,
+  the filter) to a host, which reads the logs of its copy and answers; the guest's node decodes
+  them with the source's ABIs.
 - **Events.** The guest's host sends the guest's node every reply of the contract, with the current
   members, so the guest's list of hosts stays up to date. If the host is no longer a member, the
   first member sends them.
@@ -385,7 +388,8 @@ The hosts cannot forge the guest's transactions, since every partner checks thei
 
 - A guest cannot rotate its key: to move to another node, it leaves and joins again from there.
 - A guest cannot become a partner while it is a guest: it leaves first.
-- A guest's node does not check what its host answers to a read; a dishonest host can lie.
+- A guest's node does not check what its host answers to a read or to `get_logs`; a dishonest host
+  can lie.
   Comparing the answers of several hosts is future work.
 - Only Cordial Miners contracts take guests.
 

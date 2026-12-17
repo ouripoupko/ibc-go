@@ -205,6 +205,50 @@ func (r *Router) hostRead(agent ethcommon.Address, contract string, from ethcomm
 	return map[string]any{"value": res.Value}, nil
 }
 
+// Logs reads a page of a guest's contract's logs: a host reads them from its
+// copy. Every member's copy has the same records in the same order, so the
+// same logs at the same indexes.
+func (r *Router) Logs(ctx context.Context, agent, contract string, from uint64, limit int, filter execution.LogFilter) (execution.LogPage, error) {
+	addr, err := parseAgent(agent)
+	if err != nil {
+		return execution.LogPage{}, err
+	}
+	e, ok, err := r.cfg.Execution.Guest(agent, contract)
+	if err != nil {
+		return execution.LogPage{}, err
+	}
+	if !ok {
+		return execution.LogPage{}, ErrNotGuest
+	}
+	body, err := r.toHost(ctx, contract, e, map[string]any{"type": "logs", "guest": addr,
+		"from": from, "limit": limit, "filter": filter})
+	if err != nil {
+		return execution.LogPage{}, err
+	}
+	var page execution.LogPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return execution.LogPage{}, fmt.Errorf("host's logs reply: %w", err)
+	}
+	return page, nil
+}
+
+// hostLogs serves a guest's get_logs on a host: the guest's node must have
+// sent it. The logs are the host's copy's, undecoded: the guest's node
+// decodes them with the source's ABIs.
+func (r *Router) hostLogs(agent ethcommon.Address, contract string, from ethcommon.Address, msg wireMessage) (any, error) {
+	if msg.Guest == nil {
+		return nil, errors.New("logs message needs guest")
+	}
+	if err := r.checkGuest(agent, contract, *msg.Guest, from); err != nil {
+		return nil, err
+	}
+	var filter execution.LogFilter
+	if msg.Filter != nil {
+		filter = *msg.Filter
+	}
+	return r.cfg.Execution.Logs(agent.Hex(), contract, msg.From, msg.Limit, filter)
+}
+
 // checkGuest checks, on a host, that guest is a guest of the contract and
 // that from is its node.
 func (r *Router) checkGuest(agent ethcommon.Address, contract string, guest, from ethcommon.Address) error {

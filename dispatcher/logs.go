@@ -1,6 +1,7 @@
 package dispatcher
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ type logsRequest struct {
 
 // getLogs answers a get_logs query: one page of the contract's logs that pass
 // its filter, decoded with the source's ABIs.
-func (d *Dispatcher) getLogs(record execution.Record, body []byte) (any, error) {
+func (d *Dispatcher) getLogs(ctx context.Context, record execution.Record, body []byte) (any, error) {
 	sq, err := parseQuery(body)
 	if err != nil {
 		return nil, err
@@ -45,10 +46,9 @@ func (d *Dispatcher) getLogs(record execution.Record, body []byte) (any, error) 
 	if err := d.canHear(c, record.Contract); err != nil {
 		return nil, err
 	}
-	if _, guest, err := d.navigator.Guest(record.Agent, record.Contract); err != nil {
+	_, guest, err := d.navigator.Guest(record.Agent, record.Contract)
+	if err != nil {
 		return nil, err
-	} else if guest {
-		return nil, errors.New("a guest has no copy of the contract, so its node has no logs")
 	}
 	var req logsRequest
 	if strings.TrimSpace(sq.Query.Body) != "" {
@@ -64,7 +64,13 @@ func (d *Dispatcher) getLogs(record execution.Record, body []byte) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	page, err := d.navigator.Logs(record.Agent, record.Contract, req.From, req.Limit, filter)
+	var page execution.LogPage
+	if guest {
+		// A guest has no copy: a host reads the logs of its copy.
+		page, err = d.consensus.Logs(ctx, record.Agent, record.Contract, req.From, req.Limit, filter)
+	} else {
+		page, err = d.navigator.Logs(record.Agent, record.Contract, req.From, req.Limit, filter)
+	}
 	if err != nil {
 		return nil, err
 	}

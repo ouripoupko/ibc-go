@@ -350,6 +350,10 @@ type wireMessage struct {
 	Data   string             `json:"data,omitempty"`
 	Record json.RawMessage    `json:"record,omitempty"`
 	Reply  *execution.Reply   `json:"reply,omitempty"`
+	// A guest's get_logs: from, limit and filter, as in execution.Navigator.Logs.
+	From   uint64               `json:"from,omitempty"`
+	Limit  int                  `json:"limit,omitempty"`
+	Filter *execution.LogFilter `json:"filter,omitempty"`
 }
 
 // Receive handles a message from another node: body is the a2a_consent
@@ -458,6 +462,8 @@ func (r *Router) Receive(ctx context.Context, agent, contract string, body []byt
 		return nil, r.welcome(addr, contract, msg)
 	case "read":
 		return r.hostRead(addr, contract, from, msg)
+	case "logs":
+		return r.hostLogs(addr, contract, from, msg)
 	case "guest_welcome":
 		return nil, r.guestWelcome(addr, contract, msg)
 	case "event":

@@ -15,8 +15,8 @@ import (
 // position, the log's topic is one of the hashes there (an empty position:
 // any); a log with fewer topics than the filter has positions does not match.
 type LogFilter struct {
-	Addresses []ethcommon.Address
-	Topics    [][]ethcommon.Hash
+	Addresses []ethcommon.Address `json:"addresses,omitempty"`
+	Topics    [][]ethcommon.Hash  `json:"topics,omitempty"`
 }
 
 // Match reports whether l passes the filter.

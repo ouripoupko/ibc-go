@@ -23,6 +23,11 @@ contract Coin {
         return true;
     }
 
+    /// Anyone may join as a guest.
+    function approve_guest(address) external pure returns (bool) {
+        return true;
+    }
+
     /// An indexed string is kept as its hash.
     function note(string calldata tag, string calldata text) external {
         emit Note(tag, text);

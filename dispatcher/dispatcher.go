@@ -403,7 +403,7 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 		return d.consensus.Receive(ctx, record.Agent, record.Contract, body)
 
 	case route{http.MethodPost, actionGetLogs}:
-		res, err := d.getLogs(record, body)
+		res, err := d.getLogs(ctx, record, body)
 		if errors.Is(err, execution.ErrUnknownContract) {
 			return message("no such contract"), nil
 		}

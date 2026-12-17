@@ -46,6 +46,9 @@ type Protocol interface {
 	// on the contract at to (nil: the root contract). It returns the return
 	// data, or the contract's refusal as a *common.ContractError.
 	Read(ctx context.Context, agent, contract string, to *ethcommon.Address, data []byte) ([]byte, error)
+	// Logs reads a page of the logs of a contract agent is a guest of, from
+	// a host's copy (see execution.Navigator.Logs).
+	Logs(ctx context.Context, agent, contract string, from uint64, limit int, filter execution.LogFilter) (execution.LogPage, error)
 	// Decided, Applied and Published are execution's reports.
 	Decided(agent, contract string, record execution.Record, approved bool)
 	Applied(agent, contract string, index uint64, stateRoot string)
@@ -67,6 +70,8 @@ type Execution interface {
 	DeployRecord(agent, contract string) (json.RawMessage, error)
 	// Read runs a read-only call as caller.
 	Read(agent, caller string, record execution.Record) (common.Result, error)
+	// Logs is a page of the logs of agent's copy of the contract.
+	Logs(agent, contract string, from uint64, limit int, filter execution.LogFilter) (execution.LogPage, error)
 	// ChangePoint is the ledger index and state root after member's last
 	// join or move to another node.
 	ChangePoint(agent, contract, member string) (index uint64, stateRoot string, ok bool, err error)

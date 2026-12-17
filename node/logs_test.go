@@ -99,6 +99,28 @@ func TestContractLogs(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
+	// A guest's node keeps no copy: a host reads the logs of its copy, and
+	// the guest's node decodes them.
+	c := startNode(t, Config{})
+	carol := newUser(t)
+	ec := openStream(t, c.URL, carol, "")
+	carol.register(t, c, ec)
+	stx := carol.sign(t, c, identity.KindJoin, cid, map[string]any{"node": c.URL, "nodeKey": c.NodeKey(), "profile": "",
+		"sourceHash": identity.SourceHash(readSource(t, "Coin")).Hex(), "guest": true, "host": alice.id})
+	call(t, c.URL, "PUT", carol.id, "join_contract", "", "", map[string]any{"tx": stx.Tx, "signature": stx.Signature,
+		"partner": map[string]any{"address": a.URL, "agent": alice.id}})
+	if ev := ec.waitAction(t, "join_contract"); ev["reply"] != true {
+		t.Fatalf("carol's guest join = %v", ev)
+	}
+	page = call(t, c.URL, "POST", carol.id, "get_logs", cid, "", carol.query(t, "get_logs", carol.id, cid, map[string]any{
+		"event": "Transfer", "topics": []any{nil, nil, bobTopic}})).(map[string]any)
+	if got, _ := page["logs"].([]any); len(got) != 2 || fmt.Sprint(page["logs_from"]) != "1" ||
+		got[0].(map[string]any)["args"].(map[string]any)["amount"] != "300" {
+		t.Fatalf("the guest's get_logs = %v", page)
+	}
+	refused("a guest's bad filter", call(t, c.URL, "POST", carol.id, "get_logs", cid, "",
+		carol.query(t, "get_logs", carol.id, cid, map[string]any{"event": "Missing"})), "no single event")
+
 	// An app hears the events of the contracts it has a permission for.
 	app, _ := identity.NewP256Key()
 	appQuery := func() identity.SignedQuery {

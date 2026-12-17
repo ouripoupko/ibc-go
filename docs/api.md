@@ -825,9 +825,11 @@ contract: the filter does not limit what it may ask.
 - A page looks at the logs of at most 10,000 transactions, matching or not: a filter that matches
   little in a long history may return fewer logs, with `more` set.
 
-`{"message": "no such contract"}` if the agent has no such contract. A [guest](#guests) has no copy
-of the contract, so its node has no logs: `a guest has no copy of the contract, so its node has no
-logs`. A bad filter: `get_logs: no single event Foo in the source …`, `get_logs topics[0]: "0x01"
+For a contract the agent is a [guest](#guests) of, the node sends the query to a host, which reads
+the logs of its copy; the guest's node decodes them. Every member's copy has the same logs at the same
+indexes, but `logs_from` is the host's.
+
+`{"message": "no such contract"}` if the agent has no such contract. A bad filter: `get_logs: no single event Foo in the source …`, `get_logs topics[0]: "0x01"
 is not a 32-byte hex topic`, and the like.
 
 ## Public contracts
