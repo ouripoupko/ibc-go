@@ -150,11 +150,17 @@ func errorText(set *common.ABISet, err error) string {
 // decodeReply decodes, in place, the outcome of a call on the event stream:
 // its return value, or its custom error.
 func (d *Dispatcher) decodeReply(agent string, reply *execution.Reply) {
-	if reply.Contract == nil || reply.Selector == "" {
+	if reply.Contract == nil || (reply.Selector == "" && len(reply.Logs) == 0) {
 		return
 	}
 	set, err := d.abiSet(agent, *reply.Contract)
 	if err != nil {
+		return
+	}
+	if len(reply.Logs) > 0 {
+		reply.Logs = decodeLogs(set, reply.Logs)
+	}
+	if reply.Selector == "" {
 		return
 	}
 	if reply.Error != "" {

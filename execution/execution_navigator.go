@@ -48,6 +48,9 @@ type Reply struct {
 	Error string `json:"error,omitempty"`
 	// StateRoot is the contract's state root after the record.
 	StateRoot string `json:"state_root,omitempty"`
+	// Logs are the events the contract emitted, if the record succeeded;
+	// the node decodes them with the source's ABIs.
+	Logs []common.Log `json:"logs,omitempty"`
 	// For a join_contract outcome on the joiner's node: the node's check of
 	// the contract's source (SourceVerified, ...), and why it could not
 	// check, or why the node did not join.
@@ -362,6 +365,7 @@ func (n *Navigator) report(agent string, out Outcome) {
 		Action:    out.Record.Action,
 		Reply:     out.Value,
 		StateRoot: out.Result.StateRoot.Hex(),
+		Logs:      out.Logs,
 	}
 	if out.Record.Action == ActionWrite && len(out.Record.Data) >= 10 {
 		reply.Selector = out.Record.Data[:10]

@@ -10,12 +10,12 @@ The complete HTTP interface of an ibc node. For a guided introduction with examp
 - [Agents](#agents): `register_agent`, `is_exist_agent`, `agent_info`
 - [Apps](#apps): `register_app`, `get_apps`, `revoke_app`, silent transactions
 - [Contracts](#contracts): `compile`, `encode`, `deploy_contract`, `get_contracts`, `get_contract`, `get_frontier`
-- [Calling a contract](#calling-a-contract): `contract_write`, `contract_read`
+- [Calling a contract](#calling-a-contract): `contract_write`, `contract_read`, `get_logs`
 - [Public contracts](#public-contracts): `set_public`, `public_read`
 - [Membership](#membership): `join_contract`, `leave_contract`, `rotate_key`, `update_address`
 - [The event stream](#the-event-stream): `/stream`
 - [Node to node](#node-to-node): `a2a_consent`
-- [Objects](#objects): event, contract summary, record
+- [Objects](#objects): event, log, contract summary, record
 - [Limits](#limits)
 
 ## Conventions
@@ -85,7 +85,7 @@ and every partner check it. Reads are signed too, as [queries](#queries).
 | `contract_write`, `deploy_contract`, `join_contract`, `leave_contract` with a query | An app the agent connected, for what the agent lets it do silently: the node signs ([silent transactions](#silent-transactions)) |
 | `set_public` with a query | An app the agent connected and lets make its copies public ([silent transactions](#silent-transactions)) |
 | `contract_read`, `get_contract`, `get_contracts` | The agent's root key, or an app the agent connected and lets read |
-| The event stream | The agent's root key, or an app the agent connected and lets do anything with the contract's source |
+| The event stream, `get_logs` | The agent's root key, or an app the agent connected and lets do anything with the contract's source |
 | `get_frontier` | The agent (its root key, or its node's own page): apps never sign transactions |
 | `get_apps` | The agent (its root key, or its node's own page) |
 | `node_info`, `is_exist_agent`, `agent_info`, `compile` | Anyone, unsigned |
@@ -366,7 +366,7 @@ an array if it returns several.
 GET /ibc/app?action=node_info
 ```
 
-**Reply:** `{"apiVersion": 2, "nodeKey": "0x57E3…", "storage": 1234567}`.
+**Reply:** `{"apiVersion": 3, "nodeKey": "0x57E3…", "storage": 1234567}`.
 
 | Field | Meaning |
 |---|---|
@@ -767,6 +767,68 @@ For a contract the agent is a [guest](#guests) of, the node sends the read to a 
 on its copy with `msg.sender` set to the agent. The reply is the same; if no host answers:
 `no host answered: …`.
 
+### `get_logs`
+
+Returns the events a contract emitted (Solidity's `emit`), oldest first, as Ethereum's
+`eth_getLogs` does: a payment history, for example, without the contract keeping one. Only a
+transaction that succeeded leaves logs; a refused one leaves none, even if it emitted before it
+reverted. The same logs come on the [event stream](#the-event-stream), in each transaction's event:
+`get_logs` gives what came before, or what a client missed while it was not connected.
+
+The node keeps the logs when it applies each transaction, next to its ledger. They are not part of
+the state root: they follow from the ledger, so every partner's node has the same ones. A node that
+joins a contract applies its history, so it has the logs from the deploy on.
+
+The body is a signed [query](#queries), whose body is the filter (every field optional):
+
+```
+POST /ibc/app/<agent>/<contract>?action=get_logs
+{"query": {"agent": "<agent>", "action": "get_logs", "target": "<agent>", "contract": "<contract>",
+           "body": "{\"event\":\"Transfer\",\"topics\":[null,null,\"0x000…86d6…\"],\"from\":1,\"limit\":100}",
+           "time": 1789000000, "nonce": "…"},
+ "signature": { "scheme": "p256", "key": "0x04…", "sig": "0x…" }}
+```
+
+| Field | Meaning |
+|---|---|
+| `from` | The first ledger index to look at (default: 1) |
+| `limit` | About how many logs to return: default 100, at most 1000. A transaction's logs are never split between pages, so a page may have a few more |
+| `event` | An event of the source, by name or, if several have that name, by signature (`Transfer(address,address,uint256)`): its logs only. Not with `topics[0]` |
+| `address` | A contract of the agreement, or a list of them: the logs it emitted only |
+| `topics` | By position: `null` (any), a topic, or a list of topics (any of them), as in `eth_getLogs`. A topic is 32 bytes, hex: an indexed address or number is left-padded with zeros. Logs with fewer topics than the filter do not match |
+
+The query is signed by the agent's root key, or by an app with a permission for the contract's
+source (otherwise: `this contract's events needs your approval on your node's page`). An app may
+choose events with `topics` (who paid whom, for example), but its permission is for the whole
+contract: the filter does not limit what it may ask.
+
+**Reply:**
+
+```json
+{"logs": [{"index": 2, "position": 0, "tx": "0x2490…", "agent": "0x86D6…", "timestamp": "20261217182708486476",
+           "address": "0x977c…", "topics": ["0xddf2…", "0x…", "0x…"], "data": "0x…012c",
+           "event": "Transfer", "signature": "Transfer(address,address,uint256)",
+           "args": {"from": "0x86D6…", "to": "0xF9EB…", "amount": "300"}}],
+ "next": 5, "more": false, "logs_from": 1}
+```
+
+- Each log is a [log](#log), with the transaction that emitted it: its ledger `index`, the log's
+  `position` among its logs (from 0), its id (`tx`), the `agent` that sent it, and its consensus
+  `timestamp`.
+- `more` is true if there are more logs to look at: ask again with `from` set to `next`. When it is
+  false, `next` is where later logs will start: a client that polls asks from there.
+- `logs_from` is the first ledger index whose logs this node kept: 1, unless the node applied the
+  contract's earlier transactions before it was upgraded to a version that keeps logs. Then their
+  logs are not known, and `logs_from` is the first transaction it applied after.
+- Only transactions the node has applied are looked at: `next` is never past them.
+- A page looks at the logs of at most 10,000 transactions, matching or not: a filter that matches
+  little in a long history may return fewer logs, with `more` set.
+
+`{"message": "no such contract"}` if the agent has no such contract. A [guest](#guests) has no copy
+of the contract, so its node has no logs: `a guest has no copy of the contract, so its node has no
+logs`. A bad filter: `get_logs: no single event Foo in the source …`, `get_logs topics[0]: "0x01"
+is not a 32-byte hex topic`, and the like.
+
 ## Public contracts
 
 An agent may let anyone read its copy of a contract, without signing: to publish information. It
@@ -1091,11 +1153,22 @@ PUT /ibc/app/<agent>/<contract>?action=a2a_consent
 | `error` | Set, to the same text as `reply`, when the transaction failed (a revert, out of gas) |
 | `selector`, `revert` | `contract_write` only: the call's function selector, and its revert data if it reverted, hex: what the node decoded `reply` or `error` from |
 | `state_root` | The contract's state root after the transaction, as a hex hash. All zeros if the contract was never deployed |
+| `logs` | The [logs](#log) the contract emitted, if the transaction succeeded and emitted some, decoded |
 | `agent` | The subscribed agent the event belongs to |
 | `source_check`, `reason`, `source_hash` | `join_contract` only: see [`join_contract`](#join_contract) |
 
 The state root summarizes the contract's entire state. Partners that processed the same
 transactions have the same state root.
+
+### Log
+
+An event a contract emitted, in an [event](#event) and in [`get_logs`](#get_logs).
+
+| Field | Meaning |
+|---|---|
+| `address` | The contract of the agreement that emitted it |
+| `topics`, `data` | The log as the EVM made it, hex: the first topic is the event's (`keccak256` of its signature), then one per indexed argument |
+| `event`, `signature`, `args` | Set when a contract of the source declares the event, and no other one reads it differently: its name, its signature, and its arguments by name (by position, `"0"`, `"1"`…, for an unnamed one), as [values](#values) are returned. An indexed `string`, `bytes`, array or struct is kept by the EVM only as its hash: its value is that hash |
 
 ### Contract summary
 

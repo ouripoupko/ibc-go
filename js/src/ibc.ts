@@ -27,7 +27,7 @@ import {
  * page says it is ready, with its apiVersion; the client refuses a node of
  * another version.
  */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 export class IbcError extends Error {
   override name = 'IbcError';
@@ -78,6 +78,67 @@ export interface IbcEvent {
   reason?: string;
   /** For join_contract: the source hash the join named. */
   source_hash?: Hex;
+  /** The events the contract emitted, if the transaction succeeded. */
+  logs?: Log[];
+}
+
+/**
+ * An event a contract emitted. The node decodes it with the source's ABIs
+ * when the source declares it: event, signature and args are then set. An
+ * indexed string, bytes, array or struct argument is its hash.
+ */
+export interface Log {
+  /** The contract of the agreement that emitted it. */
+  address: Address;
+  topics: Hex[];
+  data: Hex;
+  event?: string;
+  signature?: string;
+  /** By argument name (or position, for an unnamed one); integers as decimal strings. */
+  args?: Record<string, unknown>;
+}
+
+/** A log with the transaction that emitted it, as logs() returns it. */
+export interface LogEntry extends Log {
+  /** The transaction's position in the contract's ledger. */
+  index: number;
+  /** The log's position among the transaction's logs, from 0. */
+  position: number;
+  /** The transaction's id, the agent that sent it, and its consensus time (YYYYMMDDHHMMSSffffff, UTC). */
+  tx: Hex;
+  agent: Address;
+  timestamp: string;
+}
+
+/** Which logs to return, as Ethereum's eth_getLogs selects them. */
+export interface LogFilter {
+  /** The first ledger index (default: from the start). */
+  from?: number;
+  /** About how many logs (default 100, at most 1000); a transaction's logs are never split. */
+  limit?: number;
+  /** An event of the source, by name or signature: its logs only. */
+  event?: string;
+  /** A contract of the agreement, or several. */
+  address?: Address | Address[];
+  /** By position: null (any), a topic, or several (any of them). Use topic() for an address or a number. */
+  topics?: (Hex | Hex[] | null)[];
+}
+
+/** One page of logs. */
+export interface LogPage {
+  logs: LogEntry[];
+  /** Ask from here for the next page, or, when more is false, for later logs. */
+  next: number;
+  more: boolean;
+  /** The first index whose logs the node kept: it does not know the logs of earlier transactions. */
+  logs_from: number;
+}
+
+/** An indexed address or unsigned integer as a topic, for a LogFilter. */
+export function topic(value: Address | bigint | number): Hex {
+  const hex = typeof value === 'string' ? value.replace(/^0x/i, '') : BigInt(value).toString(16);
+  if (hex.length > 64 || !/^[0-9a-fA-F]*$/.test(hex)) throw new IbcError(`${value} is not an address or a uint256`);
+  return `0x${hex.toLowerCase().padStart(64, '0')}`;
 }
 
 /**
@@ -795,6 +856,16 @@ export class Ibc {
     return readValue(await this.request('POST', 'contract_read', { contract, body }));
   }
 
+  /**
+   * The events a contract emitted, oldest first: one page of those that
+   * pass the filter. To follow new ones, ask again from page.next, or listen
+   * to the event stream.
+   */
+  async logs(contract: string, filter: LogFilter = {}): Promise<LogPage> {
+    const body = await this.query('get_logs', { contract, body: filter });
+    return this.request('POST', 'get_logs', { contract, body });
+  }
+
   /** This agent's contracts on the node (an app sees those it may read). */
   async contracts(): Promise<ContractSummary[]> {
     return this.request('GET', 'get_contracts', { auth: await this.query('get_contracts') });
@@ -1220,6 +1291,15 @@ export class IbcApp {
       }
     }
     return readValue((await this.#approve({ type: 'read', contract, method, values, ...(at ? { at } : {}) })).value);
+  }
+
+  /**
+   * The events a contract emitted (see Ibc.logs), for a contract the app has
+   * a permission for.
+   */
+  async logs(contract: string, filter: LogFilter = {}): Promise<LogPage> {
+    if (!this.ibc) throw new IbcError('not approved yet');
+    return this.ibc.logs(contract, filter);
   }
 
   /**

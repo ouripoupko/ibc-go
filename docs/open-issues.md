@@ -23,7 +23,9 @@ remove it when it is done or dropped.
   node starts there with an empty frontier.
 - **Recovering an identity** whose passkey is lost: future work, through trusted friends.
 - **A native app for the root key.** The root passkey belongs to the node's web address for now.
-- **Contract events.** Logs emitted by contracts are discarded.
+- **Logs from before the upgrade.** A node keeps contract logs (`get_logs`) for what it applies
+  since it was upgraded to a version that keeps them. For older transactions, it could replay the
+  ledger on a scratch copy, as a joining node checks a history, and keep their logs.
 - **Guests' trust in hosts.** A guest's node takes a host's answer to a read as it is. See
   [guests](consensus.md#11-guests).
 - **Unverified refusals.** A `join_result` refusal is accepted from any node, so a stranger could

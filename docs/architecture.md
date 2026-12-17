@@ -83,7 +83,8 @@ execution.Navigator.Submit
    *cursor*. Each contract has its own goroutine, so contracts never wait for each other. Before a
    record runs, its pointers and source hash are checked against the contract, and it joins the
    contract's frontier ([`execution/dag.go`](../execution/dag.go)).
-7. **The outcome** goes to the event stream. Execution also tells the miner how far it got, and how
+7. **The outcome** goes to the event stream, with the logs the contract emitted, which are also kept
+   next to the ledger for [`get_logs`](api.md#get_logs). Execution also tells the miner how far it got, and how
    membership changes were decided.
 
 ### The cursor
@@ -149,7 +150,7 @@ One Pebble database holds everything, under separate key prefixes:
 |---|---|
 | `ibc/doc/` | Documents, in the layout of the Python MongoDB: `agents/<agent>` → `contracts/<hash>` → `pda_partners/<pid>`; each contract's `records/<id>` (its transactions' agents and indexes) and `frontier` field; `agent_frontiers/<agent>` (the agent's frontier, what it covers, and a guest's transactions waiting for their hosts); `apps_by_site` (the apps each agent connected) |
 | `ibc/gj/` | A guest's joins waiting for their hosts' welcome |
-| `ibc/ledger/` | One ledger per agent and contract, numbered from 1 |
+| `ibc/ledger/` | One ledger per agent and contract, numbered from 1; next to each record that emitted some, its contract logs (`get_logs`) |
 | `ibc/evm/` | Each contract's EVM world state (trie nodes and code), separately for every agent and contract |
 | `ibc/cm/` | Each miner's consensus state: configuration, blocks, mempool, output progress |
 | `ibc/im/` | The order of each `immediate` contract |
@@ -257,8 +258,9 @@ npm test             # checks that js/dist is the build of js/src, and runs the 
 The tests check that the client computes the same digests and addresses as Go
 (`identity/testdata/vectors.json`; refresh it with `go test ./identity -run TestVectors -update`).
 The client and the node check each other's API version (`API_VERSION` in `js/src/ibc.ts`,
-`dispatcher.APIVersion`); change both when the API or the approval page's messages change
-incompatibly. To publish: raise the version in `js/package.json`, then `npm publish --access
+`dispatcher.APIVersion`), and refuse each other unless they are equal; raise both when the API or
+the approval page's messages change, even only by adding to them, so that a client never meets a
+node that lacks what it calls. (Version 3 added `get_logs` and the events' `logs`.) To publish: raise the version in `js/package.json`, then `npm publish --access
 public` in `js/` (it runs the tests first).
 
 The tests include:
@@ -289,6 +291,8 @@ mv out/Registry_sol_Registry.abi testdata/Registry.abi
 
 [`testdata/Precompiles.sol`](../testdata/Precompiles.sol) calls the precompiles, for
 `common/precompiles_test.go`; its `.bin` and `.abi` are committed and rebuilt the same way.
+[`testdata/Coin.sol`](../testdata/Coin.sol), a currency that emits events, tests contract logs
+(`common/logs_test.go`, `node/logs_test.go`); its `.bin` and `.abi` are rebuilt the same way.
 [`testdata/World.sol`](../testdata/World.sol) is an agreement of two contracts (a root that creates
 a Tally, and decides joins): `World.bin` is the root's code, and `World.abis.json` the ABIs of both,
 by name, as a deploy carries them.

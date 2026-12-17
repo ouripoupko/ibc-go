@@ -51,7 +51,7 @@ const (
 // APIVersion is the version of the node's API: its HTTP calls and its
 // approval page's messages. The JavaScript client (js/src/ibc.ts,
 // API_VERSION) refuses a node of another version.
-const APIVersion = 2
+const APIVersion = 3
 
 // maxBody bounds a request body.
 const maxBody = 16 << 20
@@ -395,6 +395,13 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 
 	case route{http.MethodPut, execution.ActionConsent}:
 		return d.consensus.Receive(ctx, record.Agent, record.Contract, body)
+
+	case route{http.MethodPost, actionGetLogs}:
+		res, err := d.getLogs(record, body)
+		if errors.Is(err, execution.ErrUnknownContract) {
+			return message("no such contract"), nil
+		}
+		return res, err
 
 	case route{http.MethodPost, actionRead}:
 		c, err := d.readQuery(&record, body)

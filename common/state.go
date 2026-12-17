@@ -184,6 +184,28 @@ type State struct {
 	root          ethcommon.Hash
 	blockNumber   uint64
 	lastTimestamp string
+	logSink       LogSink
+}
+
+// SetLogSink sets where the logs of every applied record go. Without one
+// they are dropped.
+func (s *State) SetLogSink(sink LogSink) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logSink = sink
+}
+
+// keepLogs hands the logs a committed record emitted to the sink. index is
+// the record's ledger index: the block number after it.
+func (s *State) keepLogs(statedb *state.StateDB, index uint64) error {
+	logs := logsOf(statedb.Logs())
+	if s.logSink == nil || len(logs) == 0 {
+		return nil
+	}
+	if err := s.logSink(index, logs); err != nil {
+		return fmt.Errorf("keep logs: %w", err)
+	}
+	return nil
 }
 
 // NewState creates the State of one contract. db is this contract's own
@@ -329,6 +351,9 @@ func (s *State) deploy(fields map[string]any, caller, timestamp string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.keepLogs(statedb, blockNumber+1); err != nil {
+		return err
+	}
 	if err := s.contractDoc.Update(map[string]any{
 		KeyEVMAddress:    address.Hex(),
 		KeyStateRoot:     root.Hex(),
@@ -380,6 +405,9 @@ func (s *State) Call(caller string, to *ethcommon.Address, data []byte, timestam
 	}
 	root, err := s.commit(statedb, rules, blockNumber)
 	if err != nil {
+		return result, err
+	}
+	if err := s.keepLogs(statedb, blockNumber+1); err != nil {
 		return result, err
 	}
 	if err := s.contractDoc.Update(map[string]any{
@@ -463,6 +491,9 @@ func (s *State) Decide(caller, function string, subject ethcommon.Address, times
 	approved := len(ret) == 32 && new(big.Int).SetBytes(ret).Cmp(big.NewInt(1)) == 0
 	root, err := s.commit(statedb, rules, blockNumber)
 	if err != nil {
+		return false, result, err
+	}
+	if err := s.keepLogs(statedb, blockNumber+1); err != nil {
 		return false, result, err
 	}
 	if err := s.contractDoc.Update(map[string]any{

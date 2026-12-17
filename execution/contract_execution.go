@@ -49,6 +49,17 @@ type Ledger interface {
 	Records(from uint64, fn func(index uint64, record Record) error) error
 }
 
+// LogStore keeps the logs of applied records, by ledger index. A Ledger that
+// is also a LogStore keeps the logs of its contract.
+type LogStore interface {
+	PutLogs(index uint64, logs []common.Log) error
+}
+
+// KeyLogsFrom is the contract document's first ledger index whose logs this
+// node kept: 1, or for a contract applied before the node kept logs, the
+// first record it applied after.
+const KeyLogsFrom = "logs_from"
+
 // ChainLedger is a Ledger stored in the node's database.
 type ChainLedger struct {
 	Ledger *common.ContractLedger
@@ -61,6 +72,10 @@ func (l ChainLedger) Log(record Record) error {
 	}
 	_, err = l.Ledger.Append(raw)
 	return err
+}
+
+func (l ChainLedger) PutLogs(index uint64, logs []common.Log) error {
+	return l.Ledger.PutLogs(index, logs)
 }
 
 func (l ChainLedger) Records(from uint64, fn func(uint64, Record) error) error {
@@ -86,13 +101,14 @@ type ContractExecution struct {
 	partnersDB  common.Collection
 	state       *common.State
 	source      ethcommon.Hash // the source's hash, once read (dag.go)
+	logs        []common.Log   // the logs of the record being applied
 }
 
 // NewContractExecution creates the execution of contract hashCode for agent
 // me. Its EVM state lives in db, in the contract's own key range.
 func NewContractExecution(contractDoc common.Document, hashCode, me string, db ethdb.Database, ledger Ledger) *ContractExecution {
 	partnersDB := contractDoc.GetSubCollection(PartnersCollection)
-	return &ContractExecution{
+	c := &ContractExecution{
 		contractDoc: contractDoc,
 		hashCode:    hashCode,
 		me:          me,
@@ -100,6 +116,15 @@ func NewContractExecution(contractDoc common.Document, hashCode, me string, db e
 		partnersDB:  partnersDB,
 		state:       common.NewState(contractDoc, partnersDB, common.ContractDatabase(db, me, hashCode)),
 	}
+	store, _ := ledger.(LogStore)
+	c.state.SetLogSink(func(index uint64, logs []common.Log) error {
+		c.logs = logs
+		if store == nil {
+			return nil
+		}
+		return store.PutLogs(index, logs)
+	})
+	return c
 }
 
 // State returns the contract's state.
@@ -124,6 +149,7 @@ func (c *ContractExecution) create(record Record) (bool, error) {
 	if err := c.contractDoc.Update(map[string]any{
 		"id":                c.hashCode,
 		common.KeyTimestamp: record.Timestamp,
+		KeyLogsFrom:         uint64(1),
 	}); err != nil {
 		return false, err
 	}
@@ -199,6 +225,8 @@ type Outcome struct {
 	Err error
 	// Decision is set for a membership change: whether it was approved.
 	Decision *bool
+	// Logs are what the contract emitted, if the record succeeded.
+	Logs []common.Log
 }
 
 // Replay applies, in order, every ledger record after the cursor, calling
@@ -214,11 +242,25 @@ func (c *ContractExecution) Replay(fn func(Outcome)) error {
 			return err
 		}
 	}
+	if cursor > 0 {
+		// A contract this node applied before it kept logs: they are kept
+		// from the next record.
+		fields, err := c.contractDoc.Fields()
+		if err != nil {
+			return err
+		}
+		if fields[KeyLogsFrom] == nil {
+			if err := c.contractDoc.Update(map[string]any{KeyLogsFrom: cursor + 1}); err != nil {
+				return err
+			}
+		}
+	}
 	return c.ledger.Records(cursor+1, func(index uint64, record Record) error {
 		out, err := c.apply(index, record)
 		if err != nil {
 			return fmt.Errorf("apply ledger record %d: %w", index, err)
 		}
+		out.Logs = c.logs
 		if fn != nil {
 			fn(out)
 		}
@@ -230,6 +272,7 @@ func (c *ContractExecution) Replay(fn func(Outcome)) error {
 // infrastructure failures; deterministic failures go in Outcome.Err.
 func (c *ContractExecution) apply(index uint64, record Record) (Outcome, error) {
 	out := Outcome{Index: index, Record: record}
+	c.logs = nil // the log sink sets them, if the record emits some
 	// The transaction's place in the DAG: partners refuse pointers and
 	// layers that do not fit the contract (dag.go).
 	var invalid error

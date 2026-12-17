@@ -122,6 +122,27 @@ is a passkey): then `connect()` opens it again, from a click. `connect()` resolv
 open, and waits while the node is unreachable. `Ibc` has the same `onStatus`, `streamStatus`,
 `connect()` and `close()`; `streamTimeoutMs` and `reconnectDelayMs` tune it.
 
+An event of a transaction that succeeded carries the logs the contract emitted (`event.logs`),
+decoded with the source's ABIs: `{ event: 'Transfer', args: { from, to, amount }, … }`.
+
+### Logs
+
+The logs a contract emitted, oldest first, are a history the contract does not have to keep: a
+currency's payments, for example. `logs` returns a page of them, as Ethereum's `eth_getLogs` does:
+
+```js
+import { topic } from '@ouripoupko/ibc';
+
+// Payments to me: Transfer events whose second indexed argument (to) is my address.
+let page = await app.logs(coin, { event: 'Transfer', topics: [null, null, topic(me)] });
+for (const log of page.logs) show(log.timestamp, log.args.from, log.args.amount);
+while (page.more) page = await app.logs(coin, { from: page.next /* , same filter */ });
+// After a reconnection: what was missed, from page.next on.
+```
+
+An app needs a permission for the contract's source, as for its events. `page.logs_from` is the first
+transaction whose logs the node knows (1, unless it ran the contract before it kept logs).
+
 ## A tool: `Ibc`
 
 `Ibc` talks to a node with the agent's own keys: the root key signs transactions, and a key the node

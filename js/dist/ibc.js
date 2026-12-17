@@ -21,7 +21,7 @@ import { newP256Key, newTransaction, nonce, now, p256Signer, sign, sourceHashOf,
  * page says it is ready, with its apiVersion; the client refuses a node of
  * another version.
  */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 export class IbcError extends Error {
     name = 'IbcError';
 }
@@ -39,6 +39,13 @@ function readValue(reply) {
 }
 /** Does an error mean the user must approve on the node's page? */
 export const needsApproval = (err) => /needs your approval|nor an app it connected/.test(err?.message ?? '');
+/** An indexed address or unsigned integer as a topic, for a LogFilter. */
+export function topic(value) {
+    const hex = typeof value === 'string' ? value.replace(/^0x/i, '') : BigInt(value).toString(16);
+    if (hex.length > 64 || !/^[0-9a-fA-F]*$/.test(hex))
+        throw new IbcError(`${value} is not an address or a uint256`);
+    return `0x${hex.toLowerCase().padStart(64, '0')}`;
+}
 /** The node refused the stream (a bad query, or an app the user has not approved): reconnecting would not help. */
 class StreamRefused extends IbcError {
 }
@@ -561,6 +568,15 @@ export class Ibc {
         const body = await this.query('contract_read', { contract, body: { method, values, ...(at ? { to: at } : {}) }, signer });
         return readValue(await this.request('POST', 'contract_read', { contract, body }));
     }
+    /**
+     * The events a contract emitted, oldest first: one page of those that
+     * pass the filter. To follow new ones, ask again from page.next, or listen
+     * to the event stream.
+     */
+    async logs(contract, filter = {}) {
+        const body = await this.query('get_logs', { contract, body: filter });
+        return this.request('POST', 'get_logs', { contract, body });
+    }
     /** This agent's contracts on the node (an app sees those it may read). */
     async contracts() {
         return this.request('GET', 'get_contracts', { auth: await this.query('get_contracts') });
@@ -929,6 +945,15 @@ export class IbcApp {
             }
         }
         return readValue((await this.#approve({ type: 'read', contract, method, values, ...(at ? { at } : {}) })).value);
+    }
+    /**
+     * The events a contract emitted (see Ibc.logs), for a contract the app has
+     * a permission for.
+     */
+    async logs(contract, filter = {}) {
+        if (!this.ibc)
+            throw new IbcError('not approved yet');
+        return this.ibc.logs(contract, filter);
     }
     /**
      * Writes silently if the user allowed this function, and otherwise asks
