@@ -1054,7 +1054,12 @@ export interface ApprovalResult {
 export function approve(nodeUrl: string, request: ApprovalRequest & { appKey: Hex; appName?: string }): Promise<ApprovalResult> {
   const node = new URL(nodeUrl).origin;
   // A new window for each request, so that an old approval page is never reused.
-  const popup = window.open(`${node}/approve.html`, `ibc-approve-${nonce()}`, 'width=520,height=720');
+  // Centred on the app's window; without left and top the browser puts it in a corner.
+  const width = 520, height = 720;
+  const left = Math.round(window.screenX + (window.outerWidth - width) / 2);
+  const top = Math.round(window.screenY + (window.outerHeight - height) / 2);
+  const popup = window.open(`${node}/approve.html`, `ibc-approve-${nonce()}`,
+    `width=${width},height=${height},left=${left},top=${top}`);
   if (!popup) return Promise.reject(new IbcError('the approval window was blocked'));
   return new Promise((resolve, reject) => {
     const onMessage = (e: MessageEvent) => {
