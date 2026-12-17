@@ -49,9 +49,15 @@ const (
 )
 
 // APIVersion is the version of the node's API: its HTTP calls and its
-// approval page's messages. The JavaScript client (js/src/ibc.ts,
-// API_VERSION) refuses a node of another version.
-const APIVersion = 3
+// approval page's messages. The node serves clients of any version from
+// MinAPIVersion to APIVersion; the JavaScript client (js/src/ibc.ts,
+// API_VERSION) refuses a node that does not serve its version. Raise
+// APIVersion on any change to the API, MinAPIVersion only on one that breaks
+// older clients. Both match js/src/ibc.ts (API_VERSION, MIN_API_VERSION).
+const (
+	APIVersion    = 3
+	MinAPIVersion = 3
+)
 
 // maxBody bounds a request body.
 const maxBody = 16 << 20
@@ -182,7 +188,7 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 	type route struct{ method, action string }
 	switch (route{record.Type, record.Action}) {
 	case route{http.MethodGet, actionNodeInfo}:
-		info := map[string]any{"nodeKey": d.nodeKey.Hex(), "apiVersion": APIVersion}
+		info := map[string]any{"nodeKey": d.nodeKey.Hex(), "apiVersion": APIVersion, "minApiVersion": MinAPIVersion}
 		if size, ok := d.storage(); ok {
 			info["storage"] = size
 		}

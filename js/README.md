@@ -183,8 +183,10 @@ from `@ouripoupko/ibc/keys` alone.
 
 ## Versions
 
-The client checks the node's API version (`API_VERSION`), from `node_info` and from the approval
-page, and refuses a node of another version.
+The client speaks one version of the node's API (`API_VERSION`). A node says, in `node_info` and on its
+approval page, which versions it serves, from `minApiVersion` to `apiVersion`; the client refuses a
+node that does not serve its version: an older node, or a newer one that no longer serves it.
+`servesClient(apiVersion, minApiVersion)` makes that check.
 
 ## Documentation
 

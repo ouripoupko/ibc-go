@@ -366,11 +366,12 @@ an array if it returns several.
 GET /ibc/app?action=node_info
 ```
 
-**Reply:** `{"apiVersion": 3, "nodeKey": "0x57E3…", "storage": 1234567}`.
+**Reply:** `{"apiVersion": 3, "minApiVersion": 3, "nodeKey": "0x57E3…", "storage": 1234567}`.
 
 | Field | Meaning |
 |---|---|
-| `apiVersion` | The version of this API and of the approval page's messages. The JavaScript client refuses a node of another version |
+| `apiVersion` | The version of this API and of the approval page's messages. The JavaScript client refuses a node older than itself |
+| `minApiVersion` | The oldest version the node still serves: a client of any version from `minApiVersion` to `apiVersion` works with it. The JavaScript client refuses a node whose `minApiVersion` is above its own version |
 | `nodeKey` | The address of the node's key. Registrations, deploys and joins name it |
 | `storage` | The size of the node's data folder (the database and the node key), in bytes. Measured at most every 30 seconds. Missing if the node keeps its data in memory |
 

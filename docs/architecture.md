@@ -257,10 +257,13 @@ npm test             # checks that js/dist is the build of js/src, and runs the 
 
 The tests check that the client computes the same digests and addresses as Go
 (`identity/testdata/vectors.json`; refresh it with `go test ./identity -run TestVectors -update`).
-The client and the node check each other's API version (`API_VERSION` in `js/src/ibc.ts`,
-`dispatcher.APIVersion`), and refuse each other unless they are equal; raise both when the API or
-the approval page's messages change, even only by adding to them, so that a client never meets a
-node that lacks what it calls. (Version 3 added `get_logs` and the events' `logs`.) To publish: raise the version in `js/package.json`, then `npm publish --access
+The node serves clients of any API version from `dispatcher.MinAPIVersion` to
+`dispatcher.APIVersion`, and says so in `node_info` and on its approval page; a client (`API_VERSION`
+in `js/src/ibc.ts`) accepts a node of its own version or newer that still serves it. Raise
+`APIVersion` (and `API_VERSION`) on any change to the API or to the approval page's messages, even an
+addition, so that a client never meets a node that lacks what it calls; raise `MinAPIVersion` (and
+`MIN_API_VERSION`) only on a change that breaks older clients. A test checks that the Go and
+JavaScript constants match. (Version 3 added `get_logs` and the events' `logs`, and the range.) To publish: raise the version in `js/package.json`, then `npm publish --access
 public` in `js/` (it runs the tests first).
 
 The tests include:

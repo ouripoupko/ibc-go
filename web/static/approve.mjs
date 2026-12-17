@@ -1,9 +1,10 @@
 // The approval page: an app on another site asks the user, here on the
 // user's own node, to approve something with the root passkey.
 //
-// Protocol (see docs/keys.md): this page posts { type: 'ibc-ready', apiVersion }
-// to its opener; the app answers with a request, which always carries the API
-// version it speaks (apiVersion) and its key (appKey, a P-256 public key, hex),
+// Protocol (see docs/keys.md): this page posts { type: 'ibc-ready', apiVersion,
+// minApiVersion } to its opener; the app answers with a request, which always
+// carries the API version it speaks (apiVersion, from minApiVersion to
+// apiVersion) and its key (appKey, a P-256 public key, hex),
 // and may carry the app's name (appName, at most 64 characters), which the
 // page shows next to the app's site: the app claims the name, the browser
 // vouches for the site:
@@ -46,7 +47,7 @@ import {
   pretty, short, sourceHashOf, sourcePaths, showSource, writeFunctions, permissionItems, registerPermission,
   functionOf, functionChecklist, contractName, visibleName, fileNames,
 } from './app.mjs';
-import { API_VERSION, describe, digestOf, newTransaction, nonce, now, signBatch, toHex } from './js/index.js';
+import { API_VERSION, MIN_API_VERSION, describe, digestOf, newTransaction, nonce, now, signBatch, toHex } from './js/index.js';
 
 const opener = window.opener;
 let origin;
@@ -56,7 +57,7 @@ if (!opener) {
   status($('#status'), 'An app opens this page to ask for your approval; there is nothing to approve here.', 'bad');
 } else {
   window.addEventListener('message', onMessage);
-  opener.postMessage({ type: 'ibc-ready', apiVersion: API_VERSION }, '*');
+  opener.postMessage({ type: 'ibc-ready', apiVersion: API_VERSION, minApiVersion: MIN_API_VERSION }, '*');
 }
 
 const reply = (message) => opener.postMessage(message, origin);
@@ -68,9 +69,12 @@ const deny = (reason) => {
 const isStrings = (a) => Array.isArray(a) && a.every((x) => typeof x === 'string');
 const optional = (v, check) => v === undefined || check(v);
 
+// An app of any version from MIN_API_VERSION to API_VERSION.
+const speaksOurs = (v) => Number.isInteger(v) && MIN_API_VERSION <= v && v <= API_VERSION;
+
 function valid(r) {
   const known = ['connect', 'trust', 'deploy', 'permit', 'call', 'read', 'join', 'leave'];
-  if (!r || r.apiVersion !== API_VERSION || !known.includes(r.type) || !/^0x04[0-9a-fA-F]{128}$/.test(r.appKey ?? '')) return false;
+  if (!r || !speaksOurs(r.apiVersion) || !known.includes(r.type) || !/^0x04[0-9a-fA-F]{128}$/.test(r.appKey ?? '')) return false;
   if (!optional(r.appName, (v) => typeof v === 'string' && v.length <= 64)) return false;
   if (r.type === 'connect') return true;
   if (!optional(r.exclude, isStrings) || !optional(r.public, (v) => typeof v === 'boolean')) return false;

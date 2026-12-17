@@ -204,8 +204,9 @@ Passkeys need a secure page: `https`, or `http://localhost`. They do not work at
 An app opens `/approve.html` on the user's node in a new window (on a click), and exchanges messages
 with it:
 
-1. The page sends `{type: "ibc-ready", apiVersion: 3}`.
-2. The app sends a request with the API version it speaks (`apiVersion`, which must match), its
+1. The page sends `{type: "ibc-ready", apiVersion: 3, minApiVersion: 3}`: it accepts apps that speak
+   any version from `minApiVersion` to `apiVersion`, and an app refuses a page that does not.
+2. The app sends a request with the API version it speaks (`apiVersion`, within that range), its
    key (`appKey`), and optionally its name (`appName`, at most 64 characters). The page shows the
    name next to the app's site: the app claims the name, the browser vouches for the site.
 

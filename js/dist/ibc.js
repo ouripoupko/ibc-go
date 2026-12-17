@@ -18,10 +18,30 @@ import { newP256Key, newTransaction, nonce, now, p256Signer, sign, sourceHashOf,
 /**
  * The version of the node's API that this client speaks: its HTTP calls and
  * its approval page's messages. A node answers node_info, and its approval
- * page says it is ready, with its apiVersion; the client refuses a node of
- * another version.
+ * page says it is ready, with its apiVersion and its minApiVersion: it serves
+ * clients of any version from minApiVersion to apiVersion. The client refuses
+ * a node that does not serve its version.
  */
 export const API_VERSION = 3;
+/**
+ * The oldest API version that a node built with this client still serves
+ * (its approval page uses it). Raise it only when the API changes so that
+ * older clients would break; an addition leaves it alone.
+ */
+export const MIN_API_VERSION = 3;
+/** Whether a node of apiVersion, serving clients from minApiVersion on, serves this client. */
+export function servesClient(apiVersion, minApiVersion) {
+    if (typeof apiVersion !== 'number' || !Number.isInteger(apiVersion))
+        return false;
+    const min = typeof minApiVersion === 'number' && Number.isInteger(minApiVersion) ? minApiVersion : apiVersion;
+    return min <= API_VERSION && API_VERSION <= apiVersion;
+}
+function versionError(node, apiVersion, minApiVersion) {
+    const max = typeof apiVersion === 'number' ? apiVersion : 0;
+    const min = typeof minApiVersion === 'number' ? minApiVersion : max;
+    const speaks = min === max ? `API version ${max}` : `API versions ${min} to ${max}`;
+    return new IbcError(`the node at ${node} speaks ${speaks}; this client speaks ${API_VERSION}`);
+}
 export class IbcError extends Error {
     name = 'IbcError';
 }
@@ -132,9 +152,8 @@ export class Ibc {
         ibc.root = root;
         ibc.appKey = appKey;
         const info = await ibc.request('GET', 'node_info', { agent: '' });
-        if (info.apiVersion !== API_VERSION) {
-            throw new IbcError(`the node at ${ibc.url} speaks API version ${info.apiVersion ?? 0}; this client speaks ${API_VERSION}`);
-        }
+        if (!servesClient(info.apiVersion, info.minApiVersion))
+            throw versionError(ibc.url, info.apiVersion, info.minApiVersion);
         ibc.nodeKey = info.nodeKey;
         return ibc;
     }
@@ -697,9 +716,9 @@ export function approve(nodeUrl, request) {
             if (e.origin !== node || e.source !== popup)
                 return;
             if (e.data?.type === 'ibc-ready') {
-                if (e.data.apiVersion !== API_VERSION) {
+                if (!servesClient(e.data.apiVersion, e.data.minApiVersion)) {
                     popup.close();
-                    done(new IbcError(`the node at ${node} speaks API version ${e.data.apiVersion ?? 0}; this client speaks ${API_VERSION}`));
+                    done(versionError(node, e.data.apiVersion, e.data.minApiVersion));
                 }
                 else {
                     popup.postMessage({ ...request, apiVersion: API_VERSION }, node);

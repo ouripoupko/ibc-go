@@ -2,10 +2,19 @@ import { type Address, type Envelope, type Hex, type P256Key, type Signer, type 
 /**
  * The version of the node's API that this client speaks: its HTTP calls and
  * its approval page's messages. A node answers node_info, and its approval
- * page says it is ready, with its apiVersion; the client refuses a node of
- * another version.
+ * page says it is ready, with its apiVersion and its minApiVersion: it serves
+ * clients of any version from minApiVersion to apiVersion. The client refuses
+ * a node that does not serve its version.
  */
 export declare const API_VERSION = 3;
+/**
+ * The oldest API version that a node built with this client still serves
+ * (its approval page uses it). Raise it only when the API changes so that
+ * older clients would break; an addition leaves it alone.
+ */
+export declare const MIN_API_VERSION = 3;
+/** Whether a node of apiVersion, serving clients from minApiVersion on, serves this client. */
+export declare function servesClient(apiVersion?: unknown, minApiVersion?: unknown): boolean;
 export declare class IbcError extends Error {
     name: string;
 }
