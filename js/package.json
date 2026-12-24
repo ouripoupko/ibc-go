@@ -1,6 +1,6 @@
 {
   "name": "@ouripoupko/ibc",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "Client for ibc nodes: apps act for users through their node, which asks them to approve with a passkey",
   "license": "MIT",
   "author": "Ouri Poupko",

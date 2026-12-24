@@ -303,8 +303,9 @@ in `js/src/ibc.ts`) accepts a node of its own version or newer that still serves
 addition, so that a client never meets a node that lacks what it calls; raise `MinAPIVersion` (and
 `MIN_API_VERSION`) only on a change that breaks older clients. A test checks that the Go and
 JavaScript constants match. (Version 3 added `get_logs` and the events' `logs`, the range, and the
-protocol versions in `node_info`.) The API version is not the [protocol version](#versions). To publish: raise the version in `js/package.json`, then `npm publish --access
-public` in `js/` (it runs the tests first).
+protocol versions in `node_info`.) The API version is not the [protocol version](#versions). A release tag publishes the
+client with the release's version ([releasing](../README.md#releasing)); `js/package.json` keeps
+`0.0.0-dev`.
 
 The tests include:
 
