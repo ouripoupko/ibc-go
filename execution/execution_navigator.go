@@ -340,7 +340,11 @@ func (n *Navigator) run(key workerKey, w *worker) {
 		retry = nil
 		if err := n.replay(key, exec); err != nil {
 			slog.Error("apply records", "agent", key.agent, "contract", key.contract, "err", err)
-			retry = time.After(n.cfg.RetryDelay)
+			// A contract of a version this node does not run waits for an
+			// upgrade, which restarts the node: no retry until then.
+			if !errors.Is(err, ErrUnsupportedProtocol) {
+				retry = time.After(n.cfg.RetryDelay)
+			}
 		}
 		idle.Reset(n.cfg.IdleTimeout)
 	}

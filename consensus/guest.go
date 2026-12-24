@@ -313,6 +313,15 @@ func (r *Router) guestWelcome(agent ethcommon.Address, contract string, msg wire
 	if id, err := rec.Tx.Verify(); err != nil || id.Hex() != contract {
 		return errors.New("guest_welcome: the deploy is not this contract's")
 	}
+	version, err := execution.ProtocolVersionOf(rec.Message.Fields)
+	if err == nil && !execution.SupportsProtocol(version) {
+		err = execution.UnsupportedProtocol(version)
+	}
+	if err != nil {
+		r.retreat(agent, contract, p, p.TxID, "", err.Error())
+		return err
+	}
+	r.noteVersion(contract, version)
 	key := minerKey{agent, contract}
 	r.mu.Lock()
 	if r.syncing[key] {

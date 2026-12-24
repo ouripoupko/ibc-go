@@ -188,7 +188,8 @@ func (d *Dispatcher) handle(ctx context.Context, record execution.Record, body [
 	type route struct{ method, action string }
 	switch (route{record.Type, record.Action}) {
 	case route{http.MethodGet, actionNodeInfo}:
-		info := map[string]any{"nodeKey": d.nodeKey.Hex(), "apiVersion": APIVersion, "minApiVersion": MinAPIVersion}
+		info := map[string]any{"nodeKey": d.nodeKey.Hex(), "apiVersion": APIVersion, "minApiVersion": MinAPIVersion,
+			"protocolVersion": execution.ProtocolVersion, "minProtocolVersion": execution.MinProtocolVersion}
 		if size, ok := d.storage(); ok {
 			info["storage"] = size
 		}

@@ -17,3 +17,15 @@ test('servesClient accepts a node whose range holds this client', () => {
   assert.ok(!servesClient('3'));
   assert.ok(!servesClient(API_VERSION + 0.5, 1));
 });
+
+// A deploy names the protocol version its rules are: the newest the node
+// runs, or none for a node from before versions (which runs version 1).
+test('a deploy body names the node\'s protocol version', async () => {
+  const { Ibc } = await import('../dist/index.js');
+  const input = { name: 'n', contract: 'C', code: '0x00', args: '0x', abis: { C: [] }, membership: [], source: {}, compiler: {} };
+  const ibc = new Ibc('http://node.example', '0x0000000000000000000000000000000000000001');
+  assert.equal((await ibc.deployBody(input)).protocolVersion, undefined);
+  ibc.protocolVersion = 1;
+  assert.equal((await ibc.deployBody(input)).protocolVersion, 1);
+  assert.equal((await ibc.deployBody({ ...input, protocolVersion: 2 })).protocolVersion, 2);
+});

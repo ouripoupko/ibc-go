@@ -231,8 +231,16 @@ type Outcome struct {
 
 // Replay applies, in order, every ledger record after the cursor, calling
 // fn with each outcome. It stops at the first infrastructure error, leaving
-// that record to be applied by a later Replay.
+// that record to be applied by a later Replay. It applies nothing of a
+// contract whose protocol version this node does not run.
 func (c *ContractExecution) Replay(fn func(Outcome)) error {
+	fields, err := c.contractDoc.Fields()
+	if err != nil {
+		return err
+	}
+	if err := checkProtocol(fields); err != nil {
+		return err
+	}
 	cursor, err := c.cursor()
 	if err != nil {
 		return err

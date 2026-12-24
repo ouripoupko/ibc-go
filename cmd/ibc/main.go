@@ -2,7 +2,7 @@
 // command line (for scripts and testing; in apps, users sign with passkeys).
 //
 //	ibc [-addr ADDR] [-data DIR]          run a node
-//	ibc version                            print the program's version
+//	ibc version                            print the program's release, API versions and protocol versions
 //	ibc key new FILE                       create a root key file; prints the agent id
 //	ibc key address FILE                   print the agent id of a key file
 //	ibc sign tx -key ROOT_KEY -kind KIND [-contract ID] -body JSON
@@ -34,12 +34,15 @@ import (
 	ethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"github.com/ouripoupko/ibc-go/dispatcher"
+	"github.com/ouripoupko/ibc-go/execution"
 	"github.com/ouripoupko/ibc-go/identity"
 	"github.com/ouripoupko/ibc-go/node"
 )
 
 // version is the release this program was built from, set by the release
-// build (-ldflags "-X main.version=v0.1.0"); partners of a contract must run the same one.
+// build (-ldflags "-X main.version=v0.1.0"). What partners of a contract must
+// agree on is its protocol version, not the release (docs/architecture.md, "Versions").
 var version = "dev"
 
 func main() {
@@ -56,6 +59,8 @@ func main() {
 			err = sourceCommand(os.Args[2:])
 		case "version":
 			fmt.Println(version)
+			fmt.Printf("api %d to %d\n", dispatcher.MinAPIVersion, dispatcher.APIVersion)
+			fmt.Printf("protocol %d to %d\n", execution.MinProtocolVersion, execution.ProtocolVersion)
 		default:
 			err = runCommand(os.Args[1:])
 		}
@@ -83,7 +88,8 @@ func runCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("ibc node starting", "version", version, "data", *dataDir, "nodeKey", n.NodeKey())
+	slog.Info("ibc node starting", "version", version, "api", dispatcher.APIVersion,
+		"protocol", execution.ProtocolVersion, "data", *dataDir, "nodeKey", n.NodeKey())
 	return n.ListenAndServe(ctx, *addr)
 }
 

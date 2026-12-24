@@ -126,6 +126,11 @@ export class Ibc {
     appKey;
     /** The node's key, which the agent's registration authorizes. */
     nodeKey = '';
+    /**
+     * The newest protocol version the node runs (0: a node from before
+     * versions). A deploy names it: the contract runs by those rules.
+     */
+    protocolVersion = 0;
     #pending = new Map();
     #inFlight = new Set(); // per request being sent: the events that arrive meanwhile
     #listeners = new Set();
@@ -155,6 +160,8 @@ export class Ibc {
         if (!servesClient(info.apiVersion, info.minApiVersion))
             throw versionError(ibc.url, info.apiVersion, info.minApiVersion);
         ibc.nodeKey = info.nodeKey;
+        if (Number.isInteger(info.protocolVersion) && info.protocolVersion > 0)
+            ibc.protocolVersion = info.protocolVersion;
         return ibc;
     }
     /** What a node knows of a registered agent: { agent, rootKey, rootScheme, credential }. */
@@ -491,9 +498,10 @@ export class Ibc {
             const ctor = (abis[contract] ?? []).find((x) => x.type === 'constructor');
             args = ctor ? await this.encode(ctor, ctorOf(input)) : '0x';
         }
+        const protocolVersion = rest.protocolVersion ?? (this.protocolVersion || undefined);
         return {
-            name, default_app: '', profile: '', ...rest, contract, code: code.trim(), args, abis, membership,
-            node: this.url, nodeKey: this.nodeKey, source, compiler,
+            name, default_app: '', profile: '', ...rest, ...(protocolVersion ? { protocolVersion } : {}),
+            contract, code: code.trim(), args, abis, membership, node: this.url, nodeKey: this.nodeKey, source, compiler,
         };
     }
     /**

@@ -401,12 +401,15 @@ func (t *Transaction) Fill() {
 type (
 	// A deploy creates an agreement: its root contract, from the source.
 	DeployBody struct {
-		Name       string            `json:"name,omitempty"`
-		Protocol   string            `json:"protocol,omitempty"`
-		DefaultApp string            `json:"default_app,omitempty"`
-		Profile    any               `json:"profile,omitempty"`
-		Node       string            `json:"node"`
-		NodeKey    ethcommon.Address `json:"nodeKey"`
+		Name     string `json:"name,omitempty"`
+		Protocol string `json:"protocol,omitempty"`
+		// ProtocolVersion is the version of the rules the contract runs by
+		// (execution.ProtocolVersion); 0 (none): version 1.
+		ProtocolVersion uint64            `json:"protocolVersion,omitempty"`
+		DefaultApp      string            `json:"default_app,omitempty"`
+		Profile         any               `json:"profile,omitempty"`
+		Node            string            `json:"node"`
+		NodeKey         ethcommon.Address `json:"nodeKey"`
 		// The Solidity source, its files by path, and how the creator's node
 		// compiled it (see package compiler). Partners join, and grant, by the
 		// source's hash (SourceHash); a joining node compiles the source again

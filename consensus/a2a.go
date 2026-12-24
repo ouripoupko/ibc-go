@@ -68,6 +68,9 @@ func (e envelope) open(agent, contract string) (ethcommon.Address, error) {
 type signingSender struct {
 	inner common.Sender
 	key   *ecdsa.PrivateKey
+	// versionOf is the protocol version of a contract this node keeps; the
+	// sender stamps it on every message (protocol.go).
+	versionOf func(contract string) (uint64, bool)
 }
 
 func (s *signingSender) Send(ctx context.Context, req common.Request) ([]byte, error) {
@@ -81,6 +84,10 @@ func (s *signingSender) Send(ctx context.Context, req common.Request) ([]byte, e
 	var msg any
 	if m, ok := req.JSON.(map[string]any); ok {
 		msg = m["msg"]
+	}
+	if m, ok := msg.(map[string]any); ok && s.versionOf != nil {
+		v, known := s.versionOf(contract)
+		msg = stampVersion(m, v, known)
 	}
 	raw, err := json.Marshal(msg)
 	if err != nil {

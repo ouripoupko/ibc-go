@@ -52,6 +52,8 @@ type Router struct {
 	// The welcomes of a node joining a contract, by member, until enough
 	// agree to sync (join.go).
 	welcomes map[minerKey]map[ethcommon.Address]welcomeNote
+	// The protocol versions of the contracts this node keeps, by id (protocol.go).
+	versions map[string]uint64
 	closed   bool
 }
 
@@ -70,10 +72,7 @@ func NewRouter(cfg RouterConfig) *Router {
 	if cfg.Params == (cordial.Params{}) {
 		cfg.Params = cordial.DefaultParams
 	}
-	if cfg.Sender != nil {
-		cfg.Sender = &signingSender{inner: cfg.Sender, key: cfg.NodeKey}
-	}
-	return &Router{
+	r := &Router{
 		cfg:     cfg,
 		nodeKey: identity.Address(cfg.NodeKey),
 		quit:    make(chan struct{}),
@@ -82,7 +81,12 @@ func NewRouter(cfg RouterConfig) *Router {
 		early:   map[minerKey][]*cordial.Block{},
 
 		welcomes: map[minerKey]map[ethcommon.Address]welcomeNote{},
+		versions: map[string]uint64{},
 	}
+	if cfg.Sender != nil {
+		r.cfg.Sender = &signingSender{inner: cfg.Sender, key: cfg.NodeKey, versionOf: r.contractVersion}
+	}
+	return r
 }
 
 // NodeKey returns the address of the node's key.
@@ -241,12 +245,17 @@ func (r *Router) deploy(agent ethcommon.Address, stx identity.SignedTx, id ethco
 	if db.NodeKey != r.nodeKey {
 		return "", fmt.Errorf("deploy names node key %s, this node's key is %s", db.NodeKey.Hex(), r.nodeKey.Hex())
 	}
+	version := max(db.ProtocolVersion, 1)
+	if !execution.SupportsProtocol(version) {
+		return "", execution.UnsupportedProtocol(version)
+	}
 	if exists, err := r.cfg.Execution.AgentExists(agent.Hex()); err != nil {
 		return "", err
 	} else if !exists {
 		return "", fmt.Errorf("%w %q", execution.ErrUnknownAgent, agent.Hex())
 	}
 	contract := id.Hex()
+	r.noteVersion(contract, version)
 	if protocol == ProtocolImmediate {
 		im := &immediateState{Creator: agent, Next: 1}
 		return r.submitImmediate(im, agent, contract, stx, id)
@@ -330,7 +339,13 @@ func replyMessage(body []byte) string {
 
 // Messages between nodes, in the "msg" of an a2a_consent request.
 type wireMessage struct {
-	Type     string             `json:"type"`
+	Type string `json:"type"`
+	// The message's protocol version: the contract's, or else the versions
+	// the sending node runs (protocol.go).
+	Protocol    uint64 `json:"protocol,omitempty"`
+	MinProtocol uint64 `json:"minProtocol,omitempty"`
+	MaxProtocol uint64 `json:"maxProtocol,omitempty"`
+
 	Blocks   []string           `json:"blocks,omitempty"` // hex of encoded blocks
 	Hashes   []ethcommon.Hash   `json:"hashes,omitempty"`
 	Tx       *identity.SignedTx `json:"tx,omitempty"`
@@ -373,6 +388,12 @@ func (r *Router) Receive(ctx context.Context, agent, contract string, body []byt
 	}
 	addr, err := parseAgent(agent)
 	if err != nil {
+		return nil, err
+	}
+	if err := r.checkVersion(addr, contract, msg); err != nil {
+		if msg.Type == "welcome" || msg.Type == "guest_welcome" {
+			r.refuseWelcome(addr, contract, err)
+		}
 		return nil, err
 	}
 	// Blocks and transactions carry their own signatures, and a refusal

@@ -45,6 +45,7 @@ type welcomeNote struct {
 	index     uint64
 	stateRoot string
 	history   string
+	protocol  uint64 // the contract's protocol version
 }
 
 // point is what a welcome says about the joined contract: its configuration
@@ -55,10 +56,11 @@ type point struct {
 	index     uint64
 	stateRoot string
 	history   string
+	protocol  uint64
 }
 
 func (w welcomeNote) point() point {
-	return point{w.cfg.Index, w.cfg.Anchor, w.index, w.stateRoot, w.history}
+	return point{w.cfg.Index, w.cfg.Anchor, w.index, w.stateRoot, w.history, w.protocol}
 }
 
 // historyHash is the hash of a history's record ids, in order.
@@ -98,8 +100,9 @@ func (r *Router) welcome(agent ethcommon.Address, contract string, msg wireMessa
 		notes = map[ethcommon.Address]welcomeNote{}
 		r.welcomes[key] = notes
 	}
+	protocol, _ := versionsOf(msg) // Receive checked that this node runs it
 	notes[msg.Sender.Agent] = welcomeNote{cfg: cfg, sender: *msg.Sender, index: msg.Index, stateRoot: msg.StateRoot,
-		history: msg.History}
+		history: msg.History, protocol: protocol}
 
 	// The members before the change: f+1 of them include a correct one.
 	n := 0
@@ -182,6 +185,7 @@ func (r *Router) join(agent ethcommon.Address, contract string, welcomes []welco
 			r.retreat(agent, contract, p, joinID, check, reason)
 			return
 		}
+		r.noteVersion(contract, at.protocol)
 		if err := r.keep(agent, contract, at.cfg, records); err != nil {
 			slog.Error("join", "contract", contract, "err", err)
 			r.retreat(agent, contract, p, joinID, "", err.Error())
@@ -252,6 +256,9 @@ func (r *Router) history(agent ethcommon.Address, contract string, from cordial.
 	if records[0].Action != execution.ActionDeployContract || records[0].Tx.Tx.Kind != identity.KindDeploy ||
 		records[0].HashCode != contract {
 		return nil, errors.New("the first record is not this contract's deploy")
+	}
+	if v, err := execution.ProtocolVersionOf(records[0].Message.Fields); err != nil || v != at.protocol {
+		return nil, fmt.Errorf("the deploy is not of protocol version %d, as the members said", at.protocol)
 	}
 	ids := make([]string, len(records))
 	for i, rec := range records {

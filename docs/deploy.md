@@ -168,7 +168,7 @@ Check that it answers, from the server itself:
 
 ```sh
 curl -s 'http://127.0.0.1:2611/ibc/app?action=node_info'
-# {"apiVersion":3,"minApiVersion":3,"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d","storage":1234567}
+# {"apiVersion":3,"minApiVersion":3,"minProtocolVersion":1,"nodeKey":"0x57E3339B18e36035656375139A5e66B19dc7D60d","protocolVersion":1,"storage":1234567}
 ```
 
 On its first start the node created its key, `/var/lib/ibc/nodekey`. The address above is that
@@ -291,8 +291,12 @@ For a specific version, not the newest, download from that release instead, for 
 
 The data and your settings in `/etc/default/ibc` are kept. A clean backup first is a good habit.
 
-All partners of a contract must run the same version: a new version can change how transactions are
-executed, and partners must compute the same results. Agree on when to update together.
+Partners of a contract need not run the same release: they must run the contract's protocol
+version, which its deploy names (see [versions](architecture.md#versions)). `ibc version` prints the
+release, then the API and protocol versions it runs. A release that adds a protocol version still runs
+the older ones, so partners update at their own pace; but your node then deploys contracts of the new
+version, which partners can join only once their nodes run it. A node downgraded below the version of
+a contract it keeps stops applying that contract, and logs `unsupported protocol version`.
 
 ## 11. Day to day
 

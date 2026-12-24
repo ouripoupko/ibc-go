@@ -290,7 +290,7 @@ FILE|DIR...`; `ibc source` prints the files as JSON). The bodies, by kind:
 
 | Kind | Body |
 |---|---|
-| `deploy` | `{"name", "protocol", "default_app", "profile", "node", "nodeKey", "source", "compiler", "contract", "code", "args", "abis", "membership"}`: see [deploy_contract](#deploy_contract) |
+| `deploy` | `{"name", "protocol", "protocolVersion", "default_app", "profile", "node", "nodeKey", "source", "compiler", "contract", "code", "args", "abis", "membership"}`: see [deploy_contract](#deploy_contract) |
 | `call` | `{"to": "0x…", "data": "0x7cf5dab0…"}`: calldata, a function's selector and its ABI-encoded arguments, for the contract at `to` in the agreement (no `to`: the root contract). See [calling a contract](#calling-a-contract) |
 | `join` | `{"node": "<your node's URL>", "nodeKey": "<your node's key>", "profile": …, "sourceHash": "<the contract's source hash>"}` |
 | `leave` | `{}`: the agent leaves. No one removes another: a `member` other than the agent (older clients sent it) makes the transaction invalid |
@@ -366,12 +366,13 @@ an array if it returns several.
 GET /ibc/app?action=node_info
 ```
 
-**Reply:** `{"apiVersion": 3, "minApiVersion": 3, "nodeKey": "0x57E3…", "storage": 1234567}`.
+**Reply:** `{"apiVersion": 3, "minApiVersion": 3, "protocolVersion": 1, "minProtocolVersion": 1, "nodeKey": "0x57E3…", "storage": 1234567}`.
 
 | Field | Meaning |
 |---|---|
 | `apiVersion` | The version of this API and of the approval page's messages. The JavaScript client refuses a node older than itself |
 | `minApiVersion` | The oldest version the node still serves: a client of any version from `minApiVersion` to `apiVersion` works with it. The JavaScript client refuses a node whose `minApiVersion` is above its own version |
+| `protocolVersion`, `minProtocolVersion` | The [protocol versions](architecture.md#versions) the node runs contracts of. A deploy names the newest |
 | `nodeKey` | The address of the node's key. Registrations, deploys and joins name it |
 | `storage` | The size of the node's data folder (the database and the node key), in bytes. Measured at most every 30 seconds. Missing if the node keeps its data in memory |
 
@@ -612,6 +613,7 @@ The body:
 | `node` | yes | This node's URL |
 | `nodeKey` | yes | This node's key, from `node_info` |
 | `protocol` | no | The consensus protocol: `cordial` (the default; `BFT` means the same) or `immediate`, which orders the creator's own transactions locally, with no partners, for testing |
+| `protocolVersion` | no | The [protocol version](architecture.md#versions) the contract runs: the node's `protocolVersion`, from `node_info`. None: version 1 |
 | `source`, `compiler` | yes | The Solidity [source](#transactions) (its files, by path) and how the node compiled it (the `compiler` of [compile](#compile)). Joins name the source's hash, and a joiner's node compiles the source again with that compiler and checks `code`, `abis` and `membership` against it |
 | `name`, `default_app`, `profile` | no | Labels kept with the contract and returned by `get_contract` |
 
@@ -629,7 +631,8 @@ constructor arguments that do not decode. A contract whose deployment failed sta
 later call to it is answered with `"contract deployment failed: <reason>"`.
 
 **Errors:** `unknown agent "0x…"` (register first); `deploy names node key 0x…, this node's key is
-0x…`; `consensus: unknown protocol "…"`; `deploy body needs the source and the compiler that compiled
+0x…`; `consensus: unknown protocol "…"`; `unsupported protocol version: the contract runs protocol version
+…, this node runs …; upgrade the node`; `deploy body needs the source and the compiler that compiled
 it`; `deploy body needs the abis of the source's contracts, … among them`; `deploy body:
 membership: "…" is not a membership function`.
 
@@ -1122,6 +1125,10 @@ PUT /ibc/app/<agent>/<contract>?action=a2a_consent
   JSON text of `msg` in the body. It is a 65-byte signature like an agent's, by `node`.
 - `time` is when the message was sent, and must be within 5 minutes of the receiving node's clock.
   A node signs when it sends, so a message it retries carries a new time.
+- `msg` says its [protocol version](architecture.md#versions): `protocol`, the contract's, from a
+  node that keeps a copy of it; otherwise `minProtocol` and `maxProtocol`, the versions the sending
+  node runs. Neither: version 1. A node refuses, before anything else, a message whose version is not
+  its copy's of the contract, and without a copy, a `protocol` it does not run.
 - `blocks`, `tx` and `join_result` are accepted from any node: blocks and transactions carry their
   own signatures. But a guest's `tx` (one from an agent that is not a member, other than a join),
   and a guest's `read`, are accepted only from the guest's node. `get_blocks`, `get_from` and

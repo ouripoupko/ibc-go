@@ -68,6 +68,9 @@ type Execution interface {
 	Ledger(agent, contract string, from uint64) ([]execution.LedgerEntry, error)
 	// DeployRecord is the contract's first record.
 	DeployRecord(agent, contract string) (json.RawMessage, error)
+	// ProtocolVersion is the protocol version of agent's copy of a contract
+	// (a partner's or a guest's), and whether the agent has one.
+	ProtocolVersion(agent, contract string) (uint64, bool, error)
 	// Read runs a read-only call as caller.
 	Read(agent, caller string, record execution.Record) (common.Result, error)
 	// Logs is a page of the logs of agent's copy of the contract.

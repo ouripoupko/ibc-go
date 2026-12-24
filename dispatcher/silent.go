@@ -148,7 +148,8 @@ func (d *Dispatcher) silentDeploy(ctx context.Context, record execution.Record, 
 	if name == "" {
 		name = res.Contract
 	}
-	raw, err := json.Marshal(identity.DeployBody{Name: name, Protocol: req.Protocol, Node: node, NodeKey: d.nodeKey,
+	raw, err := json.Marshal(identity.DeployBody{Name: name, Protocol: req.Protocol,
+		ProtocolVersion: execution.ProtocolVersion, Node: node, NodeKey: d.nodeKey,
 		Source: req.Source, Compiler: compilerInfo, Contract: res.Contract, Code: res.Code, Args: args, ABIs: res.ABIs,
 		Membership: res.Membership})
 	if err != nil {

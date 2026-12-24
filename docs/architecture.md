@@ -226,6 +226,45 @@ source.
   `approve_guest(address)` functions, if it defines them (the deploy lists them). A member always
   may leave, and no one removes another.
 
+## Versions
+
+A release (`ibc version`, first line) has two kinds of version, which `ibc version` and `node_info`
+also report:
+
+- The **API version** (`dispatcher.APIVersion`, `dispatcher.MinAPIVersion`), between apps and their
+  node: see [the JavaScript client](#the-javascript-client).
+- The **protocol version** (`execution.ProtocolVersion`, `execution.MinProtocolVersion`), between the
+  partners of a contract. It fixes how the contract's records are executed (the EVM fork, the gas
+  limit, the block context, how each kind of record is applied) and the messages its nodes exchange.
+  A node runs every version from `MinProtocolVersion` to `ProtocolVersion`.
+
+Each contract runs one protocol version. Its deploy names it (`protocolVersion`; none means 1), so
+it is in the history every partner signed and replays, and in every copy's state (the contract's
+document). The node that builds a deploy, or the client that does (from `node_info`), names the
+newest version the node runs. Then a node:
+
+- refuses a deploy of a version it does not run;
+- applies nothing of a contract of a version it does not run, for example after a downgrade: it logs
+  `unsupported protocol version … upgrade the node` and leaves the contract until it is upgraded;
+- marks every message to another node with the contract's version (`protocol`), or, if it keeps no
+  copy of the contract yet (a joining node), with the versions it runs (`minProtocol` and
+  `maxProtocol`); and refuses a message that does not fit its copy of the contract. A message with
+  neither comes from a node from before versions, which runs version 1;
+- so a member refuses a join relayed from a node that does not run the contract's version, and a
+  joining node refuses a welcome into one. The members' welcomes say the contract's version, f+1 of
+  them must agree on it with the rest of the point they welcome to, and the history's deploy must
+  name it.
+
+Version 1 is the rules of every contract deployed before versions were named, and it is frozen. Any
+change that could make a partner compute another result, or that nodes of older releases would not
+understand on the wire, is a new version: raise `ProtocolVersion`, keep the older versions' rules
+beside it for the contracts that run them, and raise `MinProtocolVersion` only when no contract runs
+the oldest. Partners of a contract then need not run the same release: a release that adds a version
+still runs the older ones, and only contracts of the new version need nodes of the new release.
+
+Moving a contract to a newer version, and comparing partners' state roots, are
+[designed, not built](open-issues.md#designed-not-built).
+
 ## Development
 
 ### Tests
@@ -263,7 +302,8 @@ in `js/src/ibc.ts`) accepts a node of its own version or newer that still serves
 `APIVersion` (and `API_VERSION`) on any change to the API or to the approval page's messages, even an
 addition, so that a client never meets a node that lacks what it calls; raise `MinAPIVersion` (and
 `MIN_API_VERSION`) only on a change that breaks older clients. A test checks that the Go and
-JavaScript constants match. (Version 3 added `get_logs` and the events' `logs`, and the range.) To publish: raise the version in `js/package.json`, then `npm publish --access
+JavaScript constants match. (Version 3 added `get_logs` and the events' `logs`, the range, and the
+protocol versions in `node_info`.) The API version is not the [protocol version](#versions). To publish: raise the version in `js/package.json`, then `npm publish --access
 public` in `js/` (it runs the tests first).
 
 The tests include:
@@ -306,8 +346,9 @@ The example contracts are rebuilt with `examples/scripts/compile.sh`.
 
 go-ethereum is pinned in `go.mod`. Its internal APIs (`vm.NewEVM`, `state.New`, `triedb`, gas
 accounting) change between releases, so check the signatures in the module cache of the new
-version, not in older documentation. A new version can also change results, so all partners must
-upgrade together.
+version, not in older documentation. A new version can also change results: then it is a new
+[protocol version](#versions), and contracts of the older versions must keep their results, for
+example by pinning their EVM rules in the older version's chain configuration.
 
 ## Not implemented yet
 

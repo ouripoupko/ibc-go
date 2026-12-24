@@ -249,6 +249,8 @@ export interface DeployInput {
     constructor?: ConstructorArgs;
     args?: Hex;
     protocol?: string;
+    /** The rules the contract runs by; unset: the newest the node runs. */
+    protocolVersion?: number;
     source: Sources;
     compiler: unknown;
     [field: string]: unknown;
@@ -286,6 +288,11 @@ export declare class Ibc {
     appKey?: P256Key;
     /** The node's key, which the agent's registration authorizes. */
     nodeKey: Address;
+    /**
+     * The newest protocol version the node runs (0: a node from before
+     * versions). A deploy names it: the contract runs by those rules.
+     */
+    protocolVersion: number;
     /**
      * How long the stream may stay silent before the client takes it for broken
      * and reconnects. The node sends a keep-alive every 10 seconds.
